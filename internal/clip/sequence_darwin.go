@@ -12,13 +12,26 @@ import (
 // MyGo does not expose pasteboard changeCount. Polling it is cheap and
 // avoids decoding an image every 300ms. MyGo owns the AppKit loop, so this
 // process must not install its own clipboard listener window.
+// NSPasteboard is an AppKit singleton and not thread-safe, so changeCount must
+// run on the main clipboard thread to serialize with MyGo's writes and stay
+// inside the main thread's autorelease pool.
 var (
 	seqOnce              sync.Once
 	selGeneralPasteboard objc.SEL
 	selChangeCount       objc.SEL
+	readDarwinSequence   = readNativeDarwinSequence
 )
 
 func platformSequence() (uint64, error) {
+	var seq uint64
+	err := errors.New("剪贴板线程已停止")
+	runOnClipboardThread(func() {
+		seq, err = readDarwinSequence()
+	})
+	return seq, err
+}
+
+func readNativeDarwinSequence() (uint64, error) {
 	seqOnce.Do(func() {
 		selGeneralPasteboard = objc.RegisterName("generalPasteboard")
 		selChangeCount = objc.RegisterName("changeCount")
