@@ -624,6 +624,8 @@ func (a *app) pickerView(c *ui.Context) {
 				}
 			})
 		default:
+			// The search field handles the list's navigation keys.
+			a.pickList.KeepAccent = true
 			list := ui.List(c, &a.pickList, len(shown), func(i int) {
 				entry := shown[i]
 				sel := i == a.pickSel

@@ -983,6 +983,8 @@ func (a *app) historyPage(c *ui.Context) {
 				}
 			})
 		default:
+			// Selected rows use accent text even when the search field has focus.
+			a.histList.KeepAccent = true
 			if ui.List(c, &a.histList, len(shown), func(i int) {
 				entry := shown[i]
 				sel := i == a.histSel

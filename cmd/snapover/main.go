@@ -94,6 +94,9 @@ func main() {
 	}
 	defer instanceLock.Close()
 	mygo.App.SetPath(mygo.PathUserData, dataDir)
+	// MyGo sets its crash output at App.Run. Use the same log as Snapover,
+	// including when the data directory is overridden or portable.
+	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dataDir, "logs"))
 	removedLogs := crashlog.Maintain(dataDir)
 	crashPath, crashErr := crashlog.Install(dataDir)
 	log = newLogger(dataDir, level)
@@ -298,6 +301,7 @@ func runCheckMode(log *slog.Logger, board clip.Board) error {
 	}
 	defer os.RemoveAll(dir)
 	mygo.App.SetPath(mygo.PathUserData, dir)
+	mygo.App.SetPath(mygo.PathLogs, dir)
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
