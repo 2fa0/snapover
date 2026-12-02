@@ -284,7 +284,7 @@ func (a *app) pickerEntryMenu(m *ui.Menu, entry history.Entry) {
 		if m.Item(a.tr("放大查看")).Chosen() {
 			// The quick history steps aside for the picture, as it does for
 			// the system viewer.
-			a.closePicker()
+			a.finishPick()
 			a.openImageViewer(entry)
 		}
 	}

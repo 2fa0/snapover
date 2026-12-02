@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/2fa0/snapover/internal/settings"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,7 +25,7 @@ func testViewer(t *testing.T, w, h int) (*imageViewerState, *ui.Tester) {
 // width and height from the middle.
 func imagePointAt(v *imageViewerState, x, y float32) (float32, float32) {
 	w, h, _ := v.shown()
-	cx, cy := v.viewW/2+v.panX, v.viewH/2+v.panY
+	cx, cy := v.viewX+v.viewW/2+v.panX, v.viewY+v.viewH/2+v.panY
 	return (x - cx) / max(w, 1), (y - cy) / max(h, 1)
 }
 
@@ -51,7 +52,7 @@ func TestViewerDoesNotBlowUpASmallPicture(t *testing.T) {
 
 func TestViewerPinchKeepsThePointUnderThePointer(t *testing.T) {
 	v, tt := testViewer(t, 1200, 600)
-	atX, atY := float32(200), float32(150)
+	atX, atY := float32(200), float32(200)
 	beforeX, beforeY := imagePointAt(v, atX, atY)
 	tt.Pinch(atX, atY, 2)
 	tt.Frame()
@@ -127,7 +128,7 @@ func TestViewerClampsPanToTheWindow(t *testing.T) {
 	if wantX := (w - v.viewW) / 2; math.Abs(float64(v.panX-wantX)) > 0.5 {
 		t.Fatalf("pan x=%v, want %v", v.panX, wantX)
 	}
-	if wantY := -(h - v.viewH) / 2; math.Abs(float64(v.panY-wantY)) > 0.5 {
+	if wantY := v.viewH/2 - v.bottomReserve() - h/2; math.Abs(float64(v.panY-wantY)) > 0.5 {
 		t.Fatalf("pan y=%v, want %v", v.panY, wantY)
 	}
 }
@@ -176,5 +177,175 @@ func TestViewerReleasesItsPixelsWhenClosed(t *testing.T) {
 	}
 	if v.ctx.Err() == nil || v.request != nil {
 		t.Fatal("closing did not cancel the viewer's pending work")
+	}
+}
+
+func TestViewerToolbarSwitchesZoomAndMode(t *testing.T) {
+	v, tt := testViewer(t, 1200, 600)
+	if err := tt.Click("放大"); err != nil {
+		t.Fatalf("click zoom in: %v", err)
+	}
+	tt.Frame()
+	if v.scale <= 1 {
+		t.Fatalf("zoom in kept scale %v", v.scale)
+	}
+	if err := tt.Click("实际大小"); err != nil {
+		t.Fatalf("click actual size: %v", err)
+	}
+	tt.Frame()
+	if _, _, share := v.shown(); math.Abs(float64(share)-1) > 0.01 {
+		t.Fatalf("actual size showed %v of the picture", share)
+	}
+	if err := tt.Click("适应窗口"); err != nil {
+		t.Fatalf("click fit to window: %v", err)
+	}
+	tt.Frame()
+	if v.scale != 1 {
+		t.Fatalf("fit to window left scale %v", v.scale)
+	}
+}
+
+func TestViewerWheelZoomsAtPointer(t *testing.T) {
+	v, tt := testViewer(t, 1200, 600)
+
+	// Off-center notched wheel zooms around the pointer and keeps the point under it
+	// once the image exceeds the viewport height (before that, clampPan keeps it centered).
+	tt.Pinch(320, 240, 2)
+	tt.Frame()
+	atX, atY := float32(220), float32(200)
+	beforeX, beforeY := imagePointAt(v, atX, atY)
+	beforeScale := v.scale
+	tt.Wheel(atX, atY, 0, -40)
+	tt.Frame()
+	if math.Abs(float64(v.scale-beforeScale*viewerWheelStep)) > 0.01 {
+		t.Fatalf("notched wheel scale=%v, want %v", v.scale, beforeScale*viewerWheelStep)
+	}
+	afterX, afterY := imagePointAt(v, atX, atY)
+	if math.Abs(float64(beforeX-afterX)) > 0.01 || math.Abs(float64(beforeY-afterY)) > 0.01 {
+		t.Fatalf("the picture moved under the wheel pointer: %v,%v became %v,%v", beforeX, beforeY, afterX, afterY)
+	}
+
+	// Precise vertical scroll on an enlarged image pans vertically without changing scale.
+	tt.Pinch(320, 240, 2.5)
+	tt.Frame()
+	enlargedScale := v.scale
+	startY := v.panY
+	tt.Scroll(320, 240, 0, 30)
+	tt.Frame()
+	if v.scale != enlargedScale {
+		t.Fatalf("precise vertical scroll changed scale from %v to %v", enlargedScale, v.scale)
+	}
+	if v.panY == startY {
+		t.Fatal("precise vertical scroll did not pan vertically")
+	}
+
+	// Overlay edges (outside the floating bar and outside the top drag handle) do not block canvas input.
+	v.fit()
+	tt.Frame()
+	fitBtn, ok := tt.Find("适应窗口")
+	if !ok {
+		t.Fatal("fit button not found")
+	}
+	tt.Wheel(30, fitBtn.Y+fitBtn.H/2, 0, -40)
+	tt.Frame()
+	if v.scale <= 1 {
+		t.Fatalf("wheel beside floating toolbar was blocked: scale=%v", v.scale)
+	}
+
+	v.fit()
+	tt.Frame()
+	tt.Pinch(120, 12, 2)
+	tt.Frame()
+	if v.scale <= 1 {
+		t.Fatalf("pinch at top edge outside drag handle was blocked: scale=%v", v.scale)
+	}
+}
+
+func TestViewerFitsTallPictureAboveToolbar(t *testing.T) {
+	// Async load after first frames still positions a tall picture above the toolbar.
+	v := newImageViewer(&app{}, "tall")
+	req := &struct{ id string }{"tall"}
+	v.request = req
+	tt := ui.NewTester(v.view, 640, 480)
+	tt.Frame()
+	tt.Frame()
+	img := image.NewNRGBA(image.Rect(0, 0, 600, 1200))
+	v.finishImageLoad(req, ui.NewBitmap(img), "")
+	tt.Frame()
+	_, h, _ := v.shown()
+	bottom := v.viewH/2 + h/2 + v.panY
+	fitBtn, ok := tt.Find("适应窗口")
+	if !ok {
+		t.Fatal("fit button not found")
+	}
+	toolbarTop := fitBtn.Y - 4
+	if bottom > toolbarTop {
+		t.Fatalf("async fitted tall image bottom (%v) overlaps floating toolbar top (%v)", bottom, toolbarTop)
+	}
+
+	// Error note above the toolbar also stays clear of the fitted tall image.
+	v.note = "用系统应用打开失败，请重试"
+	tt.Frame()
+	tt.Frame()
+	_, h, _ = v.shown()
+	bottom = v.viewH/2 + h/2 + v.panY
+	noteBounds, ok := tt.Find("用系统应用打开失败，请重试")
+	if !ok {
+		t.Fatal("error note not rendered")
+	}
+	if bottom > noteBounds.Y-4 {
+		t.Fatalf("fitted tall image bottom (%v) overlaps error note top (%v)", bottom, noteBounds.Y-4)
+	}
+
+	// Enlarged image panned all the way to the bottom stops above the error note and toolbar.
+	v.zoomBy(3)
+	v.panY = -100000
+	v.clampPan()
+	_, h, _ = v.shown()
+	bottom = v.viewH/2 + h/2 + v.panY
+	if bottom > noteBounds.Y-4 {
+		t.Fatalf("enlarged image scrolled to bottom (%v) overlaps error note top (%v)", bottom, noteBounds.Y-4)
+	}
+
+	// Very tall screenshot (100x20000) in minimum 360x240 window fits above the toolbar.
+	v2 := newImageViewer(&app{}, "ultra-tall")
+	v2.bmp = ui.NewBitmap(image.NewNRGBA(image.Rect(0, 0, 100, 200)))
+	v2.width, v2.height = 100, 20000
+	tt2 := ui.NewTester(v2.view, 360, 240)
+	tt2.Frame()
+	tt2.Frame()
+	_, h2, _ := v2.shown()
+	bottom2 := v2.viewH/2 + h2/2 + v2.panY
+	fitBtn2, ok := tt2.Find("适应窗口")
+	if !ok {
+		t.Fatal("fit button not found in 360x240")
+	}
+	if bottom2 > fitBtn2.Y-4 {
+		t.Fatalf("ultra-tall image bottom (%v) overlaps toolbar top (%v) in 360x240", bottom2, fitBtn2.Y-4)
+	}
+}
+
+func TestViewerCompactToolbarFitsMinimumWindow(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 1200, 600))
+	a := interfaceTestApp(t)
+	a.cfg.Values.Language = settings.LangEN
+	v := &imageViewerState{app: a, bmp: ui.NewBitmap(img), width: 1200, height: 600, scale: 1, dpi: 1}
+	tt := ui.NewTester(v.view, 360, 240)
+	tt.Frame()
+	tt.Frame()
+
+	openBtn, ok := tt.Find("Open Original in Default App")
+	if !ok {
+		t.Fatal("compact open-in-default-app button not found")
+	}
+	if openBtn.X+openBtn.W > 360 || openBtn.W < 24 {
+		t.Fatalf("open button out of bounds in 360x240 window: %+v", openBtn)
+	}
+	actualBtn, ok := tt.Find("Actual Size")
+	if !ok {
+		t.Fatal("Actual Size button not found")
+	}
+	if actualBtn.X+actualBtn.W > openBtn.X {
+		t.Fatalf("Actual Size button overlaps open button: actual=%+v open=%+v", actualBtn, openBtn)
 	}
 }

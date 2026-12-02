@@ -24,8 +24,9 @@ const (
 	// what a utility of this size cannot hold while it sits open.
 	viewerMaxPixels = 10_000_000
 	// viewerMargin is the room the picture keeps from the window's edges when
-	// it is fitted.
-	viewerMargin = 24
+	// it is fitted; viewerBottomInset reserves room for the floating toolbar.
+	viewerMargin      = 24
+	viewerBottomInset = 64
 	// viewerMaxZoom is how far it enlarges beyond fitting, and viewerStep what
 	// a click of the buttons or a turn of the wheel does.
 	viewerMaxZoom = 8
@@ -35,6 +36,8 @@ const (
 	viewerWheelZoom = 0.0025
 	viewerWheelStep = 1.15
 )
+
+var viewerOpenIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>`))
 
 type imageViewerState struct {
 	app    *app
@@ -62,8 +65,9 @@ type imageViewerState struct {
 	dragPanX   float32
 	dragPanY   float32
 
-	// viewW and viewH are the room the picture has, as of the last frame.
-	viewW, viewH float32
+	// viewX, viewY, viewW and viewH are the room the picture has, as of the last frame.
+	viewX, viewY, viewW, viewH float32
+	barW, barH                 float32
 	// request names the decode that is running, so that a closed window never
 	// paints a late one; openRequest does the same for handing the original to
 	// the system viewer.
@@ -91,12 +95,16 @@ func (a *app) openImageViewer(entry history.Entry) {
 	v := newImageViewer(a, entry.ID)
 	var win *mygo.Window
 	win = mygo.NewWindow(a.placeOnWorkingDisplay(mygo.WindowOptions{
-		Title:    a.tr("图片预览"),
-		Width:    900,
-		Height:   680,
-		MinWidth: 360, MinHeight: 240,
-		Hidden: true, UseContentSize: true,
-		Content: appView(func(c *ui.Context) { v.view(c) }),
+		Title:             a.tr("图片预览"),
+		Width:             900,
+		Height:            680,
+		MinWidth:          360,
+		MinHeight:         240,
+		TitleBarStyle:     mygo.TitleBarHidden,
+		HideWindowButtons: true,
+		Hidden:            true,
+		UseContentSize:    true,
+		Content:           appView(func(c *ui.Context) { v.view(c) }),
 	}))
 	// An empty menu overrides the application menu; nil inherits it on Windows.
 	win.SetMenu(mygo.NewMenu(nil))
@@ -184,6 +192,7 @@ func (v *imageViewerState) finishImageLoad(request *struct{ id string }, bmp *ui
 	v.bmp, v.err = bmp, message
 	if bmp != nil {
 		v.width, v.height = bmp.Size()
+		v.clampPan()
 	}
 	if v.win != nil {
 		v.win.Invalidate()
@@ -219,6 +228,13 @@ func (v *imageViewerState) natural() (w, h float32) {
 	return float32(v.width) / dpi, float32(v.height) / dpi
 }
 
+func (v *imageViewerState) bottomReserve() float32 {
+	if v.barH > 0 {
+		return max(viewerBottomInset, v.barH+28)
+	}
+	return viewerBottomInset
+}
+
 // fitScale is how much the picture shrinks to fit the window, and 1 for one
 // that fits as it is: a small picture is not blown up to fill the window.
 func (v *imageViewerState) fitScale() float32 {
@@ -226,7 +242,9 @@ func (v *imageViewerState) fitScale() float32 {
 	if nw <= 0 || nh <= 0 || v.viewW <= 0 || v.viewH <= 0 {
 		return 1
 	}
-	return min(max((v.viewW-2*viewerMargin)/nw, 0.01), (v.viewH-2*viewerMargin)/nh, 1)
+	availW := max(v.viewW-2*viewerMargin, 1)
+	availH := max(v.viewH-viewerMargin-v.bottomReserve(), 1)
+	return min(max(availW/nw, 1e-4), max(availH/nh, 1e-4), 1)
 }
 
 // shown is the picture's size in the window, and the share of its pixels it
@@ -240,9 +258,19 @@ func (v *imageViewerState) shown() (w, h, share float32) {
 
 func (v *imageViewerState) clampPan() {
 	w, h, _ := v.shown()
-	maxX, maxY := max(0, (w-v.viewW)/2), max(0, (h-v.viewH)/2)
+	maxX := max(0, (w-v.viewW)/2)
 	v.panX = min(max(v.panX, -maxX), maxX)
-	v.panY = min(max(v.panY, -maxY), maxY)
+	reserve := v.bottomReserve()
+	safeH := max(v.viewH-reserve, 1)
+	if h > safeH {
+		minY := v.viewH/2 - reserve - h/2
+		maxY := (h - v.viewH) / 2
+		v.panY = min(max(v.panY, minY), maxY)
+		return
+	}
+	// Keep fitted or slightly zoomed images above the floating bottom bar
+	// without shifting smaller pictures that already sit clear of it.
+	v.panY = max(-(v.viewH-h)/2, min(0, v.viewH/2-reserve-h/2))
 }
 
 func (v *imageViewerState) maxScale() float32 {
@@ -276,6 +304,7 @@ func (v *imageViewerState) zoomBy(factor float32) {
 
 func (v *imageViewerState) fit() {
 	v.scale, v.panX, v.panY = 1, 0, 0
+	v.clampPan()
 }
 
 func (v *imageViewerState) actual() {
@@ -383,11 +412,11 @@ func (v *imageViewerState) view(c *ui.Context) {
 		v.zoomBy(viewerStep)
 		c.Invalidate()
 	}
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
-		viewport := ui.Box(c.Key("viewport")).Grow(1).FillWidth().Clip().Background(t.Background)
+	ui.Box(c).Fill().Children(func() {
+		viewport := ui.Box(c.Key("viewport")).Fill().Clip().Background(t.Background)
 		if box := viewport.Bounds(); box.W > 0 && box.H > 0 {
-			if v.viewW != box.W || v.viewH != box.H {
-				v.viewW, v.viewH = box.W, box.H
+			if v.viewX != box.X || v.viewY != box.Y || v.viewW != box.W || v.viewH != box.H {
+				v.viewX, v.viewY, v.viewW, v.viewH = box.X, box.Y, box.W, box.H
 				// A resized window keeps the picture inside it.
 				v.clampPan()
 			}
@@ -429,7 +458,37 @@ func (v *imageViewerState) view(c *ui.Context) {
 					Width(w).Height(h).IgnoreInput(true)
 			}
 		})
+		dragW := min(float32(96), max(v.viewW-96, 48))
+		dragHandle := ui.Row(c.Key("drag-bar")).Absolute().Top(0).Left((v.viewW - dragW) / 2).
+			Width(dragW).Height(18).Center().DragWindow()
+		dragHandle.Children(func() {
+			ui.Box(c).Size(36, 4).Radius(2).Background(t.TextMuted.Alpha(0.28))
+		})
+		v.closeButton(c)
 		v.toolbar(c)
+	})
+}
+
+func (v *imageViewerState) closeButton(c *ui.Context) {
+	t := c.Theme()
+	b := ui.ButtonBase(c.Key("close")).Label(v.app.tr("关闭")).Tooltip(v.app.tr("关闭")).
+		Absolute().Top(12).Right(12).Size(28, 28).Radius(14).Center().
+		Background(t.Surface.Alpha(0.9)).Border(1, t.Border).
+		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.12)).
+		Cursor(ui.CursorPointer)
+	fg := t.TextMuted
+	if b.Pressed() {
+		b.Background(t.SurfacePressed)
+		fg = t.Text
+	} else if b.Hovered() {
+		b.Background(t.SurfaceHover)
+		fg = t.Text
+	}
+	if b.Clicked() && v.win != nil {
+		v.win.Close()
+	}
+	b.Children(func() {
+		ui.Icon(c, toastCloseIcon).FontSize(14).TextColor(fg)
 	})
 }
 
@@ -443,39 +502,141 @@ func (v *imageViewerState) toolbar(c *ui.Context) {
 	if v.bmp != nil && v.dpiKnown {
 		percent = fmt.Sprintf("%d%%", max(int(math.Round(float64(share)*100)), 1))
 	}
-	ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).
-		Background(t.Surface).InsetShadow(0, 1, 0, 0, t.Border).Children(func() {
-		if ui.Button(c, "−").Label(v.app.tr("缩小")).Tooltip(v.app.tr("缩小")).Disabled(v.bmp == nil || v.scale <= 1).Clicked() {
-			v.zoomBy(1 / viewerStep)
-			c.Invalidate()
-		}
-		ui.Text(c, percent).FontSize(12).FontFeatures("tnum").
-			MinWidth(44).TextAlign(ui.Center)
-		if ui.Button(c, "+").Label(v.app.tr("放大")).Tooltip(v.app.tr("放大")).Disabled(v.bmp == nil || v.scale >= v.maxScale()).Clicked() {
-			v.zoomBy(viewerStep)
-			c.Invalidate()
-		}
-		if ui.Button(c, v.app.tr("适应窗口")).Disabled(v.bmp == nil || v.scale <= 1).Clicked() {
-			v.fit()
-			c.Invalidate()
-		}
-		if ui.Button(c, v.app.tr("实际大小")).Disabled(v.bmp == nil || math.Abs(float64(share)-1) < 0.005).Clicked() {
-			v.actual()
-			c.Invalidate()
-		}
-		ui.Spacer(c)
-		if v.note != "" {
-			ui.Text(c, v.app.tr(v.note)).FontSize(12).TextColor(t.Danger).SingleLine().Tooltip(v.app.tr(v.note))
-		}
-		if ui.Button(c, v.app.tr("用系统应用打开")).Label(v.app.tr("用系统应用打开原图")).
-			Disabled(v.bmp == nil || v.opening).Clicked() {
-			v.openInSystem()
-		}
-		if ui.Button(c, v.app.tr("关闭")).Clicked() {
-			if v.win != nil {
-				v.win.Close()
+	zoomOutDisabled := v.bmp == nil || v.scale <= 1
+	zoomInDisabled := v.bmp == nil || v.scale >= v.maxScale()
+	fitActive := v.bmp != nil && v.scale <= 1.001
+	actualActive := v.bmp != nil && math.Abs(float64(share)-1) < 0.005
+
+	iconButton := func(key, glyph, label string, disabled bool, onClick func()) {
+		b := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+			Size(26, 26).Radius(6).Center().
+			Disabled(disabled).FontSize(13).TextColor(t.Text)
+		if disabled {
+			b.TextColor(t.TextMuted.Alpha(0.55))
+		} else {
+			b.Cursor(ui.CursorPointer)
+			if b.Pressed() {
+				b.Background(t.SurfacePressed)
+			} else if b.Hovered() {
+				b.Background(t.SurfaceHover)
 			}
 		}
+		if b.Clicked() {
+			onClick()
+		}
+		b.Children(func() { ui.Text(c, glyph).SingleLine() })
+	}
+
+	modeButton := func(key, label string, active bool, onClick func()) {
+		disabled := v.bmp == nil
+		b := ui.ButtonBase(c.Key(key)).Label(label).
+			Height(26).Padding(0, 10).Radius(6).Center().
+			Disabled(disabled).FontSize(12).TextColor(t.Text)
+		if disabled {
+			b.TextColor(t.TextMuted.Alpha(0.55))
+		} else {
+			b.Cursor(ui.CursorPointer)
+			switch {
+			case active && t.Dark:
+				b.Background(t.SurfacePressed)
+			case active:
+				b.Background(t.Background).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.1))
+			case b.Pressed():
+				b.Background(t.SurfacePressed)
+			case b.Hovered():
+				b.Background(t.SurfaceHover)
+			default:
+				b.TextColor(t.TextMuted)
+			}
+		}
+		if b.Clicked() {
+			onClick()
+		}
+		b.Children(func() { ui.Text(c, label).SingleLine() })
+	}
+
+	divider := func() {
+		ui.Box(c).Size(1, 14).Margin(0, 4).Background(t.Border).Shrink(0)
+	}
+
+	barLeft := max((v.viewW-v.barW)/2, 8)
+	if v.barW <= 0 {
+		barLeft = max((v.viewW-320)/2, 8)
+	}
+	bar := ui.Column(c).Absolute().Bottom(16).Left(barLeft).AlignItems(ui.Center).Gap(8)
+	if box := bar.Bounds(); box.H > 0 && math.Abs(float64(box.H-v.barH)) > 0.5 {
+		v.barH = box.H
+		v.clampPan()
+		c.Invalidate()
+	}
+	bar.Children(func() {
+		if v.note != "" {
+			ui.Row(c).Padding(4, 12).Radius(999).
+				Background(t.Surface.Alpha(0.95)).Border(1, t.Danger.Alpha(0.45)).
+				Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.1)).Children(func() {
+				ui.Text(c, v.app.tr(v.note)).FontSize(12).TextColor(t.Danger).SingleLine().Tooltip(v.app.tr(v.note))
+			})
+		}
+		pill := ui.Row(c).AlignItems(ui.Center).Padding(4, 6).Gap(2).Radius(10).
+			Background(t.Surface.Alpha(0.94)).Border(1, t.Border).
+			Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.14))
+		if box := pill.Bounds(); box.W > 0 && math.Abs(float64(box.W-v.barW)) > 0.5 {
+			v.barW = box.W
+			c.Invalidate()
+		}
+		pill.Children(func() {
+			iconButton("zoom-out", "−", v.app.tr("缩小"), zoomOutDisabled, func() {
+				v.zoomBy(1 / viewerStep)
+				c.Invalidate()
+			})
+			ui.Text(c, percent).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).
+				MinWidth(40).TextAlign(ui.Center).SingleLine()
+			iconButton("zoom-in", "+", v.app.tr("放大"), zoomInDisabled, func() {
+				v.zoomBy(viewerStep)
+				c.Invalidate()
+			})
+			divider()
+			modeButton("fit", v.app.tr("适应窗口"), fitActive, func() {
+				v.fit()
+				c.Invalidate()
+			})
+			modeButton("actual", v.app.tr("实际大小"), actualActive, func() {
+				v.actual()
+				c.Invalidate()
+			})
+			divider()
+			openDisabled := v.bmp == nil || v.opening
+			compactOpen := v.viewW > 0 && v.viewW < 480
+			openBtn := ui.ButtonBase(c.Key("open-system")).
+				Label(v.app.tr("用系统应用打开原图")).
+				Height(26).Radius(6).Center().
+				Disabled(openDisabled).FontSize(12).TextColor(t.Text)
+			if compactOpen {
+				openBtn.Width(26).Tooltip(v.app.tr("用系统应用打开原图"))
+			} else {
+				openBtn.Padding(0, 10)
+			}
+			if openDisabled {
+				openBtn.TextColor(t.TextMuted.Alpha(0.55))
+			} else {
+				openBtn.Cursor(ui.CursorPointer)
+				if openBtn.Pressed() {
+					openBtn.Background(t.SurfacePressed)
+				} else if openBtn.Hovered() {
+					openBtn.Background(t.SurfaceHover)
+				}
+			}
+			if openBtn.Clicked() {
+				v.openInSystem()
+			}
+			openBtn.Children(func() {
+				if compactOpen {
+					ui.Icon(c, viewerOpenIcon).FontSize(14)
+				} else {
+					ui.Text(c, v.app.tr("用系统应用打开")).SingleLine()
+				}
+			})
+		})
 	})
 }
 
