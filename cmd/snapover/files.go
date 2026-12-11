@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/2fa0/snapover/internal/filetransfer"
+	"github.com/2fa0/snapover/internal/localsend"
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo"
@@ -19,30 +20,55 @@ import (
 )
 
 func (a *app) openFiles() {
+	if a.lsEnabled && a.lsService != nil {
+		a.lsService.Refresh()
+	}
 	if a.fileWin != nil {
 		a.fileWin.Show()
 		a.fileWin.Focus()
 		return
 	}
+	height := 340
+	if a.lsEnabled {
+		height = 420
+	}
 	a.fileWin = mygo.NewWindow(a.placeOnWorkingDisplay(mygo.WindowOptions{
-		Title: a.tr("发送文件 · Snapover"), Width: 460, Height: 340,
+		Title: a.tr("发送文件 · Snapover"), Width: 460, Height: height,
 		MinWidth: 420, MinHeight: 300, Content: appView(a.filesView),
 	}))
-	a.fileWin.OnClosed(func() { a.fileWin = nil })
+	a.fileWin.OnClosed(func() {
+		a.fileWin = nil
+		a.clearLocalSendPIN()
+	})
 }
 
 func (a *app) filesView(c *ui.Context) {
 	a.windowShortcuts(c)
 	t := c.Theme()
 	link, online := a.engine.Link()
+	var lsPeer *localsend.Peer
+	if a.lsEnabled {
+		lsPeer = a.findLocalSendPeer(a.lsTargetFP)
+		if a.lsTargetFP == "" && !online && len(a.lsPeers) == 1 {
+			a.selectLocalSendTarget(a.lsPeers[0].Info.Fingerprint)
+			lsPeer = &a.lsPeers[0]
+		}
+	}
+	pairedTarget := online && a.lsTargetFP == "" && a.lsHistoryEntry == nil
+	contentSelected := a.fileSelected() || a.lsHistoryEntry != nil
 	ui.Scroll(c).Fill().Background(t.Background).Padding(24).Gap(20).Children(func() {
 		title := "发送文件"
 		if a.fileRecipient != "" && (a.fileBusy || a.fileSent) {
 			title = "发送到 " + a.fileRecipient
-		} else if online {
+		} else if lsPeer != nil {
+			title = "发送到 " + lsPeer.DisplayName()
+		} else if pairedTarget {
 			title = "发送到 " + displayName(link.Name, link.ID)
 		}
 		ui.Text(c, a.tr(title)).FontSize(20).Bold().MaxLines(2)
+		if a.lsEnabled && !a.fileBusy {
+			a.filesTargetPicker(c, link, online, lsPeer)
+		}
 		zone := ui.Column(c.Key("file-drop")).FillWidth().Padding(18).Gap(10).Radius(8).Disabled(a.fileBusy || a.fileChoosing)
 		over := float32(0)
 		if zone.FileDragOver() {
@@ -52,7 +78,7 @@ func (a *app) filesView(c *ui.Context) {
 		zone.Background(t.Surface.Mix(t.Accent.Alpha(0.08), over))
 		line := t.Border.Mix(t.Accent, over)
 		width := 1 + over
-		empty := !a.fileSelected()
+		empty := !contentSelected
 		zone.Draw(func(p *ui.Painter, r ui.Rect) {
 			box := ui.Rect{X: r.X + width/2, Y: r.Y + width/2, W: r.W - width, H: r.H - width}
 			if empty {
@@ -65,13 +91,17 @@ func (a *app) filesView(c *ui.Context) {
 			a.selectFile(paths)
 		}
 		zone.Children(func() {
-			if !a.fileSelected() {
+			if !contentSelected {
 				ui.Text(c, a.tr("把文件拖到这里")).Bold()
 				if press(ui.Button(c, a.tr("选择文件…")).Label(a.tr("选择要发送的文件，可多选")).Disabled(a.fileBusy || a.fileChoosing)).Clicked() {
 					a.chooseFile()
 				}
 			} else {
-				ui.Text(c, a.fileTitle()).Bold().MaxLines(2).Tooltip(strings.Join(a.filePaths, "\n"))
+				if a.lsHistoryEntry != nil {
+					ui.Text(c, a.entryTitle(*a.lsHistoryEntry)).Bold().MaxLines(2)
+				} else {
+					ui.Text(c, a.fileTitle()).Bold().MaxLines(2).Tooltip(strings.Join(a.filePaths, "\n"))
+				}
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, formatSize(int(a.fileSize))).FontSize(12).TextColor(t.TextMuted)
 					ui.Spacer(c)
@@ -91,12 +121,20 @@ func (a *app) filesView(c *ui.Context) {
 		// One status line: the transfer's own message, or the one limit the
 		// buttons cannot show. Being offline needs no line — the button below
 		// already offers to connect.
+		if lsPeer != nil && a.lsSendPINFor == lsPeer.Info.Fingerprint && !a.fileBusy {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("对方 PIN 码")).FontSize(13).TextColor(t.TextMuted)
+				ui.TextInput(c.Key("ls-send-pin"), &a.lsSendPIN).Label(a.tr("对方 PIN 码")).Password().Placeholder(a.tr("输入对方 PIN")).Width(140)
+			})
+		}
 		message := a.fileMessage
 		switch {
 		case a.fileCommandHint != "":
 			message = a.fileCommandHint
-		case online && !a.fileBusy && !a.fileSent && !link.FileTransfer:
+		case pairedTarget && !a.fileBusy && !a.fileSent && !link.FileTransfer:
 			message = "对方暂不支持接收文件，请更新对方的 Snapover"
+		case a.lsEnabled && a.lsTargetFP != "" && lsPeer == nil && !a.fileBusy && !a.fileSent:
+			message = "发送目标已离线，请重新选择"
 		}
 		if message != "" {
 			ui.Text(c, a.tr(message)).TextColor(t.TextMuted).MaxLines(4)
@@ -129,11 +167,15 @@ func (a *app) filesView(c *ui.Context) {
 				if press(ui.PrimaryButton(c, a.tr("完成"))).Clicked() && a.fileWin != nil {
 					a.fileWin.Close()
 				}
-			case !online:
+			case lsPeer != nil && contentSelected && lsPeer.Info.Fingerprint == a.lsTargetFP:
+				if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(a.fileChoosing)).Clicked() {
+					a.sendSelectedToLocalSend(*lsPeer)
+				}
+			case !online && lsPeer == nil && a.lsHistoryEntry == nil:
 				if ui.Button(c, a.tr("连接设备")).Clicked() {
 					a.show(pageDevices)
 				}
-			case a.fileSelected():
+			case pairedTarget && a.fileSelected() && a.lsTargetFP == "":
 				if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(!link.FileTransfer || a.fileChoosing)).Clicked() {
 					a.sendSelectedFile(false)
 				}
@@ -176,6 +218,8 @@ func (a *app) fileTitle() string {
 }
 
 func (a *app) selectFile(paths []string) {
+	a.lsHistoryEntry = nil
+	a.clearLocalSendPIN()
 	a.fileCommandHint = ""
 	a.fileSent, a.fileRecipient = false, ""
 	if len(paths) == 0 {
@@ -407,6 +451,7 @@ func (a *app) receiveSettings(c *ui.Context) {
 							return
 						}
 						a.engine.SetReceiveDir(paths[0])
+						a.updateLocalSendConfig()
 						a.status = "已更改接收文件夹，下一次接收生效"
 					})
 				}()

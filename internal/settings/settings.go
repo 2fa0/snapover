@@ -18,6 +18,8 @@ const (
 
 const DefaultHistoryMB = 2048
 
+const DefaultLocalSendPort = 53317
+
 const MaxHistoryMB = 1 << 20
 
 const (
@@ -56,26 +58,32 @@ type Values struct {
 	ExcludedApps ExcludedApps `json:"excluded_apps,omitempty"`
 	// ExcludedWhitelist treats ExcludedApps as the only apps to record and
 	// sync, instead of the apps to leave alone.
-	ExcludedWhitelist bool   `json:"excluded_whitelist,omitempty"`
-	Paused            bool   `json:"paused"`
-	TextOnly          bool   `json:"text_only"`
-	MaxImageMB        int    `json:"max_image_mb"`
-	MaxTextMB         int    `json:"max_text_mb"`
-	MaxFileMB         int64  `json:"max_file_mb"`
-	OpenAtLogin       bool   `json:"open_at_login"`
-	MenuBarIcon       int    `json:"menu_bar_icon,omitempty"`
-	KeepAwake         bool   `json:"keep_awake,omitempty"`
-	ReceiveDir        string `json:"receive_dir,omitempty"`
-	DisableSendTo     bool   `json:"disable_send_to,omitempty"`
-	PickerShortcut    string `json:"picker_shortcut,omitempty"`
-	PickerWidth       int    `json:"picker_width,omitempty"`
-	PickerHeight      int    `json:"picker_height,omitempty"`
-	CopyShortcut      string `json:"copy_shortcut,omitempty"`
-	ManualSync        bool   `json:"manual_sync,omitempty"`
-	AllowTailscale    bool   `json:"allow_tailscale,omitempty"`
-	HistoryMaxMB      int    `json:"history_max_mb"`
-	Language          string `json:"language,omitempty"`
-	Theme             string `json:"theme,omitempty"`
+	ExcludedWhitelist    bool   `json:"excluded_whitelist,omitempty"`
+	Paused               bool   `json:"paused"`
+	TextOnly             bool   `json:"text_only"`
+	MaxImageMB           int    `json:"max_image_mb"`
+	MaxTextMB            int    `json:"max_text_mb"`
+	MaxFileMB            int64  `json:"max_file_mb"`
+	OpenAtLogin          bool   `json:"open_at_login"`
+	MenuBarIcon          int    `json:"menu_bar_icon,omitempty"`
+	KeepAwake            bool   `json:"keep_awake,omitempty"`
+	ReceiveDir           string `json:"receive_dir,omitempty"`
+	DisableSendTo        bool   `json:"disable_send_to,omitempty"`
+	LocalSendEnabled     bool   `json:"localsend_enabled,omitempty"`
+	LocalSendAlias       string `json:"localsend_alias,omitempty"`
+	LocalSendPort        int    `json:"localsend_port,omitempty"`
+	LocalSendPIN         string `json:"localsend_pin,omitempty"`
+	LocalSendRequirePIN  bool   `json:"localsend_require_pin,omitempty"`
+	LocalSendDisableText bool   `json:"localsend_disable_text,omitempty"`
+	PickerShortcut       string `json:"picker_shortcut,omitempty"`
+	PickerWidth          int    `json:"picker_width,omitempty"`
+	PickerHeight         int    `json:"picker_height,omitempty"`
+	CopyShortcut         string `json:"copy_shortcut,omitempty"`
+	ManualSync           bool   `json:"manual_sync,omitempty"`
+	AllowTailscale       bool   `json:"allow_tailscale,omitempty"`
+	HistoryMaxMB         int    `json:"history_max_mb"`
+	Language             string `json:"language,omitempty"`
+	Theme                string `json:"theme,omitempty"`
 
 	WindowsNetworkGuideDismissed bool `json:"windows_network_guide_dismissed,omitempty"`
 	MacNetworkGuideDismissed     bool `json:"mac_network_guide_dismissed,omitempty"`
@@ -98,7 +106,7 @@ type File struct {
 func Load(dataDir string) (*File, error) {
 	f := &File{
 		Path:   filepath.Join(dataDir, "settings.json"),
-		Values: Values{MaxImageMB: DefaultMaxImageMB, MaxTextMB: DefaultMaxTextMB, MaxFileMB: DefaultMaxFileMB, HistoryMaxMB: DefaultHistoryMB, MenuBarIcon: DefaultMenuBarIcon},
+		Values: Values{MaxImageMB: DefaultMaxImageMB, MaxTextMB: DefaultMaxTextMB, MaxFileMB: DefaultMaxFileMB, HistoryMaxMB: DefaultHistoryMB, MenuBarIcon: DefaultMenuBarIcon, LocalSendPort: DefaultLocalSendPort},
 	}
 	buf, err := os.ReadFile(f.Path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -121,6 +129,7 @@ func Load(dataDir string) (*File, error) {
 	f.Values.Theme = normalizeTheme(f.Values.Theme)
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
+	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
 	if f.Values.HistoryMaxMB <= 0 {
 		f.Values.HistoryMaxMB = DefaultHistoryMB
 	}
@@ -145,6 +154,7 @@ func (f *File) Save() error {
 	f.Values.Theme = normalizeTheme(f.Values.Theme)
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
+	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
 	buf, err := json.MarshalIndent(f.Values, "", "  ")
 	if err != nil {
 		return err
@@ -229,4 +239,11 @@ func clampMB(n int) int {
 		return DefaultMaxImageMB
 	}
 	return n
+}
+
+func clampLocalSendPort(port int) int {
+	if port < 1024 || port > 65535 {
+		return DefaultLocalSendPort
+	}
+	return port
 }

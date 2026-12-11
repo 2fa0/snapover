@@ -288,6 +288,7 @@ func (a *app) pickerEntryMenu(m *ui.Menu, entry history.Entry) {
 			a.openImageViewer(entry)
 		}
 	}
+	a.appendLocalSendMenu(m, entry, true)
 	m.Separator()
 	label := a.tr("置顶")
 	if entry.Pinned {
@@ -333,6 +334,7 @@ func (a *app) historyEntryMenu(m *ui.Menu, entry history.Entry) {
 			a.openImageViewer(entry)
 		}
 	}
+	a.appendLocalSendMenu(m, entry, false)
 	m.Separator()
 	label := a.tr("置顶")
 	if entry.Pinned {

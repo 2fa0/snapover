@@ -239,6 +239,7 @@ func main() {
 	engine.OnNotice = uiApp.onNotice
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		uiApp.quitting = true
+		uiApp.stopLocalSend()
 		cancel()
 		uiApp.stopKeepAwake()
 		uiApp.hist.CleanOpened()

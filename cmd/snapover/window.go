@@ -18,6 +18,7 @@ import (
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/keepawake"
 	"github.com/2fa0/snapover/internal/lan"
+	"github.com/2fa0/snapover/internal/localsend"
 	"github.com/2fa0/snapover/internal/paste"
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
@@ -44,6 +45,7 @@ type app struct {
 	board  clip.Board
 	root   context.Context
 
+	id          *identity.Identity
 	deviceID    string
 	fingerprint string
 	name        string
@@ -253,6 +255,23 @@ type app struct {
 	fileWaiting            bool
 	pendingFileRequest     *fileRequest
 	sendToBusy             bool
+
+	lsService      *localsend.Service
+	lsEnabled      bool
+	lsAlias        string
+	lsPortText     string
+	lsReceiveMode  int
+	lsPIN          string
+	lsAllowText    bool
+	lsError        string
+	lsPeers        []localsend.Peer
+	lsTargetFP     string
+	lsSendPIN      string
+	lsSendPINFor   string
+	lsSending      bool
+	lsHistoryEntry *history.Entry
+	lsIncoming     *localsend.IncomingRequest
+	lsIncomingWin  *mygo.Window
 }
 
 func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id *identity.Identity, listen string, addrs []string, peer string) *app {
@@ -287,6 +306,7 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		cfg:                 cfg,
 		systemLang:          settings.LangZH,
 		board:               engine.Board,
+		id:                  id,
 		deviceID:            id.DeviceID,
 		fingerprint:         identity.FormatFingerprint(id.Fingerprint),
 		name:                engine.Name,
@@ -313,8 +333,19 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		histSel:             -1,
 		pickSel:             -1,
 
-		entries: hist.List(),
-		devices: devices,
+		entries:     hist.List(),
+		devices:     devices,
+		lsEnabled:   cfg.Values.LocalSendEnabled,
+		lsAlias:     cfg.Values.LocalSendAlias,
+		lsPortText:  strconv.Itoa(cfg.Values.LocalSendPort),
+		lsPIN:       cfg.Values.LocalSendPIN,
+		lsAllowText: !cfg.Values.LocalSendDisableText,
+	}
+	if cfg.Values.LocalSendRequirePIN {
+		a.lsReceiveMode = 1
+	}
+	if a.lsPortText == "0" || a.lsPortText == "" {
+		a.lsPortText = strconv.Itoa(settings.DefaultLocalSendPort)
 	}
 	if cfg.Values.ManualSync {
 		a.syncMode = 1
@@ -410,6 +441,7 @@ func (a *app) open(ctx context.Context) {
 	a.restoreLogin()
 	a.restoreKeepAwake()
 	a.initSendTo()
+	a.initLocalSend(ctx)
 	a.startTray()
 	mygo.Screen.OnDisplaysChanged(func() {
 		a.update(func() {
@@ -514,6 +546,9 @@ func (a *app) update(fn func()) {
 		}
 		if a.transferWin != nil {
 			a.transferWin.Invalidate()
+		}
+		if a.lsIncomingWin != nil {
+			a.lsIncomingWin.Invalidate()
 		}
 		a.refreshNetworkGuide()
 	})
@@ -724,6 +759,11 @@ func (a *app) view(c *ui.Context) {
 			}).Grow(1).Changed() {
 				a.confirm = false
 			}
+			ui.Row(c).Padding(0, 8).AlignSelf(ui.Stretch).Shrink(0).Children(func() {
+				if press(ui.Button(c, a.tr("发送文件")).Grow(1)).Clicked() {
+					a.openFiles()
+				}
+			})
 			ui.Column(c).Padding(12).Gap(8).Shrink(0).Children(func() {
 				link, up := a.engine.Link()
 				label := "未连接设备"
@@ -797,6 +837,7 @@ func (a *app) settingsPage(c *ui.Context) {
 	case settingsTabStorage:
 		settingsGroup(c, a.tr("历史存储"), func() { a.historyStorageSettings(c) })
 		settingsGroup(c, a.tr("文件传输"), func() { a.fileTransferSettings(c) })
+		settingsGroup(c, "LocalSend", func() { a.localSendSettings(c) })
 	case settingsTabGeneral:
 		settingsGroup(c, a.tr("通用与外观"), func() {
 			if settingSwitch(c, &a.openAtLogin, a.tr("开机启动"), "") {

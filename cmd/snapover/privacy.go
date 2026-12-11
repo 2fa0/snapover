@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/2fa0/snapover/internal/apps"
+	"github.com/2fa0/snapover/internal/clip"
+	"github.com/2fa0/snapover/internal/localsend"
 	"github.com/2fa0/snapover/internal/settings"
 	"github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo"
@@ -41,6 +43,15 @@ func (a *app) savePrivacy() {
 // is worth from then on.
 func (a *app) applyPrivacyPolicy() {
 	a.engine.SetPrivacyPolicy(a.privacyMode, privacyRules(a.cfg.Values), a.cfg.Values.ExcludedWhitelist)
+	a.updateLocalSendConfig()
+	if a.privacyMode {
+		if a.lsIncoming != nil && a.lsIncoming.IsTextOnly {
+			a.resolveLocalSendIncoming(localsend.DecisionReject)
+		}
+		if a.lsSending && a.fileCancel != nil && a.lsHistoryEntry != nil && a.lsHistoryEntry.Kind != string(clip.KindFiles) {
+			a.fileCancel()
+		}
+	}
 }
 
 // privacyRules turns the saved list into what the engine matches: entries
