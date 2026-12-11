@@ -142,6 +142,14 @@ Snapover.exe --send-file "C:\Users\xxx\Documents\报告.pdf"
 /Applications/Snapover.app/Contents/MacOS/Snapover --send-file "/Users/xxx/Documents/报告.pdf"
 ```
 
+## 兼容 LocalSend
+
+在**设置 → 存储与文件 → LocalSend** 开启「兼容 LocalSend」，然后从「发送文件」选择附近的 LocalSend 设备。复制历史的「发送到 LocalSend」也会打开同一发送窗口，支持发送文本、图片和普通文件。批量发送会显示对方实际接收的文件数。短文本作为消息发送，较长文本以 `message.txt` 发送。
+
+文件保存到设置中的接收文件夹，更改目录从下一批确认接收的文件起生效。收到消息时可选择存入历史，或同时写入剪贴板。隐私模式会阻止接收消息和发送历史里的文本、图片。收到传输时须手动确认，开启 PIN 保护后，对方还需先输入 4–6 个字符的 PIN。
+
+设备须在同一物理 IPv4 子网。发现使用 UDP `53317` 组播，接收使用 HTTPS，默认 TCP 端口为 `53317`。若端口被占用，请在防火墙中放行设置里显示的实际端口。Snapover 会校验所选 HTTPS 设备的证书指纹。向使用明文 HTTP 的设备发送时须每次确认，PIN 仅通过 HTTPS 发送。
+
 ## Tailscale 跨网络连接
 
 1. 两台电脑自行安装并连接 Tailscale，确保设备间允许访问 Snapover 的入站 TCP 端口，默认 `47821`。自定义监听端口时使用对应端口。
