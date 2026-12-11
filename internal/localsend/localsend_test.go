@@ -1,0 +1,384 @@
+package localsend
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/2fa0/snapover/internal/identity"
+	"github.com/2fa0/snapover/internal/lan"
+)
+
+func newTestService(t *testing.T, alias string, port int, pin string, allowText bool, onIncoming func(*IncomingRequest), onTransfer func(TransferEvent), onText ...func(context.Context, TransferEvent) error) (*Service, string) {
+	t.Helper()
+	dataDir := t.TempDir()
+	receiveDir := filepath.Join(dataDir, "recv")
+	id, err := identity.LoadOrCreate(dataDir)
+	if err != nil {
+		t.Fatalf("LoadOrCreate: %v", err)
+	}
+	var textHandler func(context.Context, TransferEvent) error
+	if len(onText) > 0 {
+		textHandler = onText[0]
+	}
+	svc := NewService(Options{
+		Certificate:      id.TLS,
+		Fingerprint:      id.Fingerprint,
+		DisableMulticast: true,
+		Config: Config{
+			Alias:      alias,
+			Port:       port,
+			PIN:        pin,
+			AllowText:  allowText,
+			ReceiveDir: receiveDir,
+		},
+		OnIncoming: onIncoming,
+		OnText:     textHandler,
+		OnTransfer: onTransfer,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		svc.Stop()
+		cancel()
+	})
+	if err := svc.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return svc, receiveDir
+}
+
+func TestEndToEndFileTransferAndPortFallback(t *testing.T) {
+	doneCh := make(chan TransferEvent, 4)
+	receiver, recvDir := newTestService(t, "Phone", 54120, "", true, func(req *IncomingRequest) {
+		if req.IsTextOnly {
+			t.Errorf("expected file request, got text-only")
+		}
+		req.Decide(DecisionAccept)
+	}, func(ev TransferEvent) {
+		if ev.State == "complete" {
+			doneCh <- ev
+		}
+	})
+
+	// Starting a second service with the same preferred port should auto-fallback.
+	sender, _ := newTestService(t, "Laptop", receiver.ActualPort(), "", true, nil, nil)
+	if sender.ActualPort() == receiver.ActualPort() {
+		t.Fatalf("expected fallback port, both bound %d", sender.ActualPort())
+	}
+
+	srcDir := t.TempDir()
+	f1 := filepath.Join(srcDir, "hello.txt")
+	f2 := filepath.Join(srcDir, "data.bin")
+	empty := filepath.Join(srcDir, "empty.bin")
+	p1 := []byte("hello from snapover")
+	p2 := bytes.Repeat([]byte{0x42}, 128*1024)
+	if err := os.WriteFile(f1, p1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f2, p2, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	peer := Peer{
+		Info: receiver.SelfInfo(),
+		IP:   "127.0.0.1",
+	}
+	if sent, err := sender.SendFiles(context.Background(), peer, []string{f1, f2, empty}, "", nil); err != nil || sent != 3 {
+		t.Fatalf("SendFiles sent %d files: %v", sent, err)
+	}
+
+	select {
+	case ev := <-doneCh:
+		if ev.FileCount != 3 {
+			t.Fatalf("expected 3 saved files, got %d", ev.FileCount)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for receiver completion event")
+	}
+
+	got1, err := os.ReadFile(filepath.Join(recvDir, "hello.txt"))
+	if err != nil || !bytes.Equal(got1, p1) {
+		t.Fatalf("hello.txt mismatch: %q err=%v", got1, err)
+	}
+	got2, err := os.ReadFile(filepath.Join(recvDir, "data.bin"))
+	if err != nil || !bytes.Equal(got2, p2) {
+		t.Fatalf("data.bin mismatch: len=%d err=%v", len(got2), err)
+	}
+	if got, err := os.ReadFile(filepath.Join(recvDir, "empty.bin")); err != nil || len(got) != 0 {
+		t.Fatalf("empty file: len = %d, err = %v", len(got), err)
+	}
+}
+
+func TestPINAndRejection(t *testing.T) {
+	receiver, _ := newTestService(t, "SecurePhone", 54160, "2468", true, func(req *IncomingRequest) {
+		req.Decide(DecisionReject)
+	}, nil)
+	sender, _ := newTestService(t, "Laptop", 54170, "", true, nil, nil)
+
+	peer := Peer{Info: receiver.SelfInfo(), IP: "127.0.0.1"}
+
+	if err := sender.SendText(context.Background(), peer, "secret", "0000"); !errors.Is(err, ErrPINRequired) {
+		t.Fatalf("expected ErrPINRequired for wrong pin, got %v", err)
+	}
+	if err := sender.SendText(context.Background(), peer, "secret", "2468"); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expected ErrRejected when receiver rejects, got %v", err)
+	}
+}
+
+func TestTextTransferAcceptCopyAndHistory(t *testing.T) {
+	doneCh := make(chan TransferEvent, 2)
+	receiver, _ := newTestService(t, "Desktop", 54180, "", true, func(req *IncomingRequest) {
+		if !req.IsTextOnly || req.TextContent != "https://example.com" {
+			t.Errorf("unexpected text request: %+v", req)
+		}
+		req.Decide(DecisionAcceptCopy)
+	}, nil, func(_ context.Context, ev TransferEvent) error {
+		doneCh <- ev
+		return nil
+	})
+	sender, _ := newTestService(t, "Phone", 54190, "", true, nil, nil)
+
+	peer := Peer{Info: receiver.SelfInfo(), IP: "127.0.0.1"}
+	if err := sender.SendText(context.Background(), peer, "https://example.com", ""); err != nil {
+		t.Fatalf("SendText failed: %v", err)
+	}
+
+	select {
+	case ev := <-doneCh:
+		if !ev.IsText || !ev.CopyText || ev.Text != "https://example.com" {
+			t.Fatalf("unexpected text transfer event: %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for text event")
+	}
+}
+
+func TestSendBytesAndRegister(t *testing.T) {
+	doneCh := make(chan TransferEvent, 2)
+	receiver, recvDir := newTestService(t, "Tablet", 54200, "", true, func(req *IncomingRequest) {
+		req.Decide(DecisionAccept)
+	}, func(ev TransferEvent) {
+		if ev.State == "complete" {
+			doneCh <- ev
+		}
+	})
+	sender, _ := newTestService(t, "Desktop", 54210, "", true, nil, nil)
+
+	peer := Peer{Info: receiver.SelfInfo(), IP: "127.0.0.1"}
+	if err := sender.registerWithPeer(context.Background(), peer); err != nil {
+		t.Fatalf("registerWithPeer: %v", err)
+	}
+	if len(receiver.Peers()) != 1 || receiver.Peers()[0].Info.Alias != "Desktop" {
+		t.Fatalf("expected receiver to register sender, got %+v", receiver.Peers())
+	}
+
+	img := []byte("\x89PNG\r\n\x1a\nfake-png-bytes")
+	if err := sender.SendBytes(context.Background(), peer, "shot.png", "image/png", img, ""); err != nil {
+		t.Fatalf("SendBytes failed: %v", err)
+	}
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for image event")
+	}
+	got, err := os.ReadFile(filepath.Join(recvDir, "shot.png"))
+	if err != nil || !bytes.Equal(got, img) {
+		t.Fatalf("shot.png mismatch: %q err=%v", got, err)
+	}
+}
+
+func TestTLSUsesSelectedCertificate(t *testing.T) {
+	selected, err := identity.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := identity.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(Options{})
+	peer := Peer{Info: DeviceInfo{Fingerprint: selected.Fingerprint, Protocol: "https", Port: DefaultPort}, IP: "192.0.2.2"}
+	client, err := service.clientFor(peer, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := client.Transport.(*http.Transport).TLSClientConfig.VerifyConnection
+	for _, tc := range []struct {
+		cert tls.Certificate
+		ok   bool
+	}{{selected.TLS, true}, {other.TLS, false}} {
+		cert, err := x509.ParseCertificate(tc.cert.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verify(tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}); (err == nil) != tc.ok {
+			t.Fatalf("expected acceptance %t, got %v", tc.ok, err)
+		}
+	}
+	peer.Info.Protocol = "http"
+	if _, err := service.clientFor(peer, false); err == nil {
+		t.Fatal("HTTP upload permitted without explicit approval")
+	}
+}
+
+func TestPhysicalAddressUsesMatchingSubnet(t *testing.T) {
+	physical := net.ParseIP("192.0.2.2")
+	virtual := net.ParseIP("198.51.100.2")
+	_, lanSubnet, _ := net.ParseCIDR("192.0.2.0/24")
+	_, vpnSubnet, _ := net.ParseCIDR("198.51.100.0/24")
+	addrs := []lan.Addr{{IP: physical, Net: lanSubnet}, {IP: virtual, Net: vpnSubnet, Virtual: true}}
+	if ip := physicalAddr(nil, net.ParseIP("192.0.2.9"), addrs); !ip.Equal(physical) {
+		t.Fatalf("physical address = %v", ip)
+	}
+	if ip := physicalAddr(virtual, net.ParseIP("192.0.2.9"), addrs); ip != nil {
+		t.Fatalf("accepted virtual ingress: %v", ip)
+	}
+	if ip := physicalAddr(nil, net.ParseIP("198.51.100.9"), addrs); ip != nil {
+		t.Fatalf("selected virtual egress: %v", ip)
+	}
+}
+
+func TestPartialAcceptanceCountsOnlyUploadedFiles(t *testing.T) {
+	received := make(chan string, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/localsend/v2/prepare-upload", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(PrepareUploadResponse{SessionID: "session", Files: map[string]string{"2": "accepted"}})
+	})
+	mux.HandleFunc("POST /api/localsend/v2/upload", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.URL.Query().Get("fileId") != "2" || r.URL.Query().Get("token") != "accepted" {
+			t.Error("uploaded an unaccepted file")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		received <- string(body)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	host, portText, _ := net.SplitHostPort(server.Listener.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	peer := Peer{IP: host, Info: DeviceInfo{Protocol: "http", Port: port}, AllowHTTP: true}
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "first.txt"), filepath.Join(dir, "second.txt")}
+	for i, content := range []string{"skipped", "received"} {
+		if err := os.WriteFile(paths[i], []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := NewService(Options{DisableMulticast: true})
+	sent, err := service.SendFiles(t.Context(), peer, paths, "", nil)
+	if err != nil || sent != 1 {
+		t.Fatalf("sent = %d, err = %v", sent, err)
+	}
+	select {
+	case got := <-received:
+		if got != "received" {
+			t.Fatalf("uploaded %q, want second file", got)
+		}
+	default:
+		t.Fatal("no upload was received")
+	}
+}
+
+func TestInlineTextWaitsForDeliveryAndLongTextUploadsAsFile(t *testing.T) {
+	deliveryErr := errors.New("history is full")
+	receiver, receiveDir := newTestService(t, "Receiver", 54220, "", true, func(req *IncomingRequest) {
+		req.Decide(DecisionAccept)
+	}, nil, func(context.Context, TransferEvent) error {
+		return deliveryErr
+	})
+	peer := Peer{Info: receiver.SelfInfo(), IP: "127.0.0.1"}
+	sender := NewService(Options{DisableMulticast: true})
+	if err := sender.SendText(t.Context(), peer, "short message", ""); err == nil {
+		t.Fatal("reported success without delivering the message")
+	}
+
+	message := strings.Repeat("a", maxJSONBodyBytes+1)
+	if err := sender.SendText(t.Context(), peer, message, ""); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(receiveDir, "message.txt"))
+	if err != nil || string(data) != message {
+		t.Fatalf("received %d out of %d bytes, err = %v", len(data), len(message), err)
+	}
+}
+
+func TestFileFailureReleasesSessionAndBatchKeepsReceiveDirectory(t *testing.T) {
+	nextDir := t.TempDir()
+	receiver, oldDir := newTestService(t, "Receiver", 54240, "", true, func(req *IncomingRequest) {
+		req.Decide(DecisionAccept)
+	}, nil)
+	peer := Peer{Info: receiver.SelfInfo(), IP: "127.0.0.1"}
+	sender := NewService(Options{DisableMulticast: true})
+	config := receiver.configSnapshot()
+	config.ReceiveDir = filepath.Join(t.TempDir(), "regular-file")
+	if err := os.WriteFile(config.ReceiveDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	receiver.UpdateConfig(config)
+	if err := sender.SendBytes(t.Context(), peer, "file.bin", "application/octet-stream", []byte("data"), ""); err == nil {
+		t.Fatal("reported success for unavailable receive directory")
+	}
+	config.ReceiveDir = oldDir
+	receiver.UpdateConfig(config)
+	files := map[string]FileMetadata{
+		"1": {ID: "1", FileName: "first.bin", Size: 1},
+		"2": {ID: "2", FileName: "second.bin", Size: 1},
+	}
+	client, err := sender.clientFor(peer, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	prepared, err := sender.prepareUpload(t.Context(), client, files, "")
+	if err != nil {
+		t.Fatalf("new batch was blocked after previous failure: %v", err)
+	}
+	config.ReceiveDir = nextDir
+	receiver.UpdateConfig(config)
+	for _, id := range []string{"1", "2"} {
+		if err := client.uploadStream(t.Context(), prepared.SessionID, id, prepared.Files[id], strings.NewReader(id), 1, nil); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(oldDir, files[id].FileName))
+		if err != nil || string(data) != id {
+			t.Fatalf("file %s did not use the initial receive folder: %v", id, err)
+		}
+	}
+	if err := sender.SendBytes(t.Context(), peer, "next.bin", "application/octet-stream", []byte("next"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(nextDir, "next.bin")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIdleSessionExpires(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx, cancelSession := context.WithCancel(ctx)
+	defer cancelSession()
+	service := NewService(Options{})
+	session := &uploadSession{id: "idle", lastActive: time.Now().Add(-time.Minute), ctx: ctx, cancel: cancelSession}
+	service.activeSession = session
+	service.expireSession(session, time.Millisecond)
+	if service.activeSession != nil || session.ctx.Err() == nil {
+		t.Fatal("idle session retained the receive slot")
+	}
+}
