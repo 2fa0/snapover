@@ -143,7 +143,6 @@ func (a *app) clampWindowsToDisplays() {
 		}
 	}
 	move(a.win)
-	move(a.fileWin)
 	move(a.transferWin)
 	move(a.pickOriginal)
 	if a.imageViewer != nil {

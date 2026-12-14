@@ -337,7 +337,7 @@ func (a *app) sidebarTransfer(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *app) canShowTransferHUD() bool {
-	return a.tray != nil && !a.quitting && a.fileWin == nil && (a.win == nil || !a.win.IsVisible())
+	return a.tray != nil && !a.quitting && (a.win == nil || !a.win.IsVisible())
 }
 
 func (a *app) syncTransferHUD() {

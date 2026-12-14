@@ -65,11 +65,9 @@ func (a *app) handleFileRequest(paths []string, cold bool) {
 		}
 		return
 	}
-	defer func() {
-		if a.fileWin != nil {
-			a.fileWin.Invalidate()
-		}
-	}()
+	if a.win != nil && a.page == pageFiles {
+		defer a.win.Invalidate()
+	}
 	if !a.prepareFileRequest(paths) {
 		a.openFiles()
 		return

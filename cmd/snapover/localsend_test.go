@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/2fa0/snapover/internal/localsend"
+	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,7 +58,7 @@ func TestLocalSendFilesTargetPicker(t *testing.T) {
 	a.selectFile([]string{path})
 
 	tt := ui.NewTester(a.filesView, 460, 420)
-	if !tt.HasText("LocalSend · My Phone") {
+	if !tt.HasText("My Phone") || !tt.HasText("LocalSend") {
 		t.Fatal("filesView missing discovered LocalSend target")
 	}
 	if !tt.HasText("发送") {
@@ -106,9 +107,38 @@ func TestLocalSendPINUsesSavedSettingsAndClearsOnTargetChange(t *testing.T) {
 	}
 
 	a.lsTargetFP, a.lsSendPINFor, a.lsSendPIN = "first", "first", "2468"
+	a.fileMessage = localSendPINRequiredMessage
 	a.selectLocalSendTarget("second")
-	if a.lsSendPIN != "" || a.lsSendPINFor != "" {
-		t.Fatal("new device inherited the previous device’s PIN")
+	if a.lsSendPIN != "" || a.lsSendPINFor != "" || a.fileMessage != "" {
+		t.Fatal("new device inherited the previous device’s PIN or prompt")
+	}
+}
+
+func TestLocalSendPINPromptSurvivesLeavingSendPage(t *testing.T) {
+	for _, route := range []string{"sidebar", "pairing"} {
+		t.Run(route, func(t *testing.T) {
+			a := interfaceTestApp(t)
+			a.page, a.lsEnabled = pageFiles, true
+			a.lsPeers = []localsend.Peer{{Info: localsend.DeviceInfo{Alias: "Demo", Fingerprint: "peer"}}}
+			a.lsTargetFP, a.lsSendPINFor, a.lsSendPIN = "peer", "peer", "2468"
+			a.filePaths = []string{"sample.txt"}
+			a.fileMessage = localSendPINRequiredMessage
+			tt := ui.NewTester(a.view, 960, 640)
+
+			if route == "sidebar" {
+				clickInterface(t, tt, "设置")
+			} else {
+				a.apply(clipsync.Notice{Kind: clipsync.NoticePairing}, nil)
+				tt.Frame()
+			}
+			if a.page == pageFiles || a.lsSendPIN != "" || a.lsSendPINFor != "peer" {
+				t.Fatal("leaving the page should clear only the PIN value")
+			}
+			clickInterface(t, tt, "发送文件")
+			if !tt.HasText("对方 PIN 码") || !tt.HasText(localSendPINRequiredMessage) {
+				t.Fatal("returning to the send page lost the PIN field or prompt")
+			}
+		})
 	}
 }
 

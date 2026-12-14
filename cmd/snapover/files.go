@@ -23,28 +23,29 @@ func (a *app) openFiles() {
 	if a.lsEnabled && a.lsService != nil {
 		a.lsService.Refresh()
 	}
-	if a.fileWin != nil {
-		a.fileWin.Show()
-		a.fileWin.Focus()
-		return
-	}
-	height := 340
-	if a.lsEnabled {
-		height = 420
-	}
-	a.fileWin = mygo.NewWindow(a.placeOnWorkingDisplay(mygo.WindowOptions{
-		Title: a.tr("发送文件 · Snapover"), Width: 460, Height: height,
-		MinWidth: 420, MinHeight: 300, Content: appView(a.filesView),
-	}))
-	a.fileWin.OnClosed(func() {
-		a.fileWin = nil
-		a.clearLocalSendPIN()
-	})
+	a.reveal(pageFiles)
+}
+
+func (a *app) filesPageVisible() bool {
+	return a.page == pageFiles && a.win != nil && a.win.IsVisible() && !a.win.IsMinimized()
+}
+
+func (a *app) clearFileSelection() {
+	a.filePaths, a.fileSize, a.fileDone = nil, 0, 0
+	a.lsHistoryEntry = nil
+	a.fileSent, a.fileRecipient = false, ""
+	a.fileMessage, a.fileCommandHint = "", ""
+	a.clearLocalSendPIN()
 }
 
 func (a *app) filesView(c *ui.Context) {
 	a.windowShortcuts(c)
-	t := c.Theme()
+	ui.Column(c).Fill().Background(c.Theme().Background).Children(func() {
+		pageScroll(c.Key("files-scroll"), func() { a.filesPage(c) })
+	})
+}
+
+func (a *app) filesPage(c *ui.Context) {
 	link, online := a.engine.Link()
 	var lsPeer *localsend.Peer
 	if a.lsEnabled {
@@ -56,132 +57,288 @@ func (a *app) filesView(c *ui.Context) {
 	}
 	pairedTarget := online && a.lsTargetFP == "" && a.lsHistoryEntry == nil
 	contentSelected := a.fileSelected() || a.lsHistoryEntry != nil
-	ui.Scroll(c).Fill().Background(t.Background).Padding(24).Gap(20).Children(func() {
-		title := "发送文件"
-		if a.fileRecipient != "" && (a.fileBusy || a.fileSent) {
-			title = "发送到 " + a.fileRecipient
-		} else if lsPeer != nil {
-			title = "发送到 " + lsPeer.DisplayName()
-		} else if pairedTarget {
-			title = "发送到 " + displayName(link.Name, link.ID)
-		}
-		ui.Text(c, a.tr(title)).FontSize(20).Bold().MaxLines(2)
-		if a.lsEnabled && !a.fileBusy {
-			a.filesTargetPicker(c, link, online, lsPeer)
-		}
-		zone := ui.Column(c.Key("file-drop")).FillWidth().Padding(18).Gap(10).Radius(8).Disabled(a.fileBusy || a.fileChoosing)
-		over := float32(0)
-		if zone.FileDragOver() {
-			over = 1
-		}
-		over = zone.AnimateTo("over", over, ui.Snappy)
-		zone.Background(t.Surface.Mix(t.Accent.Alpha(0.08), over))
-		line := t.Border.Mix(t.Accent, over)
-		width := 1 + over
-		empty := !contentSelected
-		zone.Draw(func(p *ui.Painter, r ui.Rect) {
-			box := ui.Rect{X: r.X + width/2, Y: r.Y + width/2, W: r.W - width, H: r.H - width}
-			if empty {
-				p.StrokeDashed(box, line, 8, width)
-				return
+
+	a.filesTargetCard(c, link, online, lsPeer, pairedTarget)
+	a.filesContentCard(c, link, online, lsPeer, pairedTarget, contentSelected)
+}
+
+func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, pairedTarget bool) {
+	t := c.Theme()
+	ui.Column(c.Key("files-target-card")).AlignSelf(ui.Stretch).Radius(12).Border(1, t.Border).Background(t.Surface).Children(func() {
+		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.tr("发送到")).FontSize(16).FontWeight(600)
+			ui.Spacer(c)
+			if a.lsEnabled && !a.fileBusy {
+				if ui.Button(c, a.tr("刷新")).Label(a.tr("刷新附近 LocalSend 设备")).Clicked() {
+					if a.lsService != nil {
+						a.lsService.Refresh()
+					}
+				}
 			}
-			p.Stroke(box, line, 8, width)
+			if !online && !a.fileBusy && !a.fileSent && lsPeer == nil && a.lsHistoryEntry == nil {
+				if ui.Button(c, a.tr("连接设备")).Clicked() {
+					a.show(pageDevices)
+				}
+			}
 		})
-		if paths := zone.DroppedFiles(); len(paths) > 0 && !a.fileBusy && !a.fileChoosing {
-			a.selectFile(paths)
+		cardDivider(c)
+		ui.Column(c).Padding(16).Gap(12).AlignSelf(ui.Stretch).Children(func() {
+			switch {
+			case a.fileRecipient != "" && (a.fileBusy || a.fileSent):
+				ringColor := t.Accent
+				if a.fileSent {
+					ringColor = t.Success
+				}
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Size(44, 44).Radius(22).
+						Background(ringColor.Alpha(0.14)).Border(2, ringColor).
+						AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+						ui.Icon(c, deviceIcon).FontSize(20).TextColor(ringColor)
+					})
+					ui.Text(c, a.tr("发送到 "+a.fileRecipient)).FontSize(14).FontWeight(600).MaxLines(2).Grow(1).MinWidth(0)
+					if a.fileSent {
+						statusLabel(c, a.tr("已发送"), t.Success, false)
+					}
+				})
+			case a.lsEnabled:
+				a.filesTargetPicker(c, link, online, lsPeer)
+			case pairedTarget:
+				ui.Row(c).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
+					airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), true)
+				})
+			default:
+				airDropEmptyTargets(c, a.tr("未连接设备"))
+			}
+			if lsPeer != nil && a.lsSendPINFor == lsPeer.Info.Fingerprint && !a.fileBusy {
+				cardDivider(c)
+				settingRow(c, a.tr("对方 PIN 码"), "", func() {
+					ui.TextInput(c.Key("ls-send-pin"), &a.lsSendPIN).
+						Label(a.tr("对方 PIN 码")).Password().
+						Placeholder(a.tr("输入对方 PIN")).Width(140)
+				})
+			}
+		})
+	})
+}
+
+func airDropTargetTile(c *ui.Context, key string, icon *ui.SVG, name, badge string, selected bool) bool {
+	t := c.Theme()
+	tile := ui.ButtonBase(c.Key(key)).Label(name).Tooltip(name).
+		Width(108).Padding(12, 8).Radius(12).Cursor(ui.CursorPointer).Transition(navMotion)
+	switch {
+	case selected:
+		tile.Background(t.Accent.Alpha(0.08))
+	case tile.Hovered():
+		tile.Background(t.SurfaceHover)
+	}
+	tile.Children(func() {
+		ui.Column(c).AlignSelf(ui.Stretch).AlignItems(ui.Center).Gap(6).Children(func() {
+			avatar := ui.Column(c).Size(52, 52).Radius(26).
+				AlignItems(ui.Center).Justify(ui.Center).Transition(navMotion)
+			iconColor := t.TextMuted
+			if selected {
+				avatar.Background(t.Accent.Alpha(0.14)).Border(2, t.Accent)
+				iconColor = t.Accent
+			} else {
+				avatar.Background(t.Background).Border(1, t.Border)
+			}
+			avatar.Children(func() {
+				ui.Icon(c, icon).FontSize(24).TextColor(iconColor)
+			})
+			weight := 500
+			if selected {
+				weight = 600
+			}
+			ui.Text(c, name).FontSize(13).FontWeight(weight).TextAlign(ui.Center).MaxLines(2)
+			if badge != "" {
+				badgeColor := t.TextMuted
+				if selected {
+					badgeColor = t.Accent
+				}
+				ui.Text(c, badge).FontSize(11).TextColor(badgeColor).TextAlign(ui.Center).SingleLine()
+			}
+		})
+	})
+	return tile.Clicked()
+}
+
+func airDropEmptyTargets(c *ui.Context, text string) {
+	t := c.Theme()
+	ui.Column(c).AlignSelf(ui.Stretch).Padding(12, 8).Gap(10).AlignItems(ui.Center).Children(func() {
+		ring := ui.Column(c).Size(52, 52).Radius(26).AlignItems(ui.Center).Justify(ui.Center)
+		ring.Draw(func(p *ui.Painter, r ui.Rect) {
+			box := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}
+			p.StrokeDashed(box, t.Border, 26, 1)
+		})
+		ring.Children(func() {
+			ui.Icon(c, deviceIcon).FontSize(22).TextColor(t.TextMuted)
+		})
+		ui.Text(c, text).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxLines(2)
+	})
+}
+
+func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, pairedTarget, contentSelected bool) {
+	t := c.Theme()
+	message := a.fileMessage
+	switch {
+	case a.fileCommandHint != "":
+		message = a.fileCommandHint
+	case pairedTarget && !a.fileBusy && !a.fileSent && !link.FileTransfer:
+		message = "对方暂不支持接收文件，请更新对方的 Snapover"
+	case a.lsEnabled && a.lsTargetFP != "" && lsPeer == nil && !a.fileBusy && !a.fileSent:
+		message = "发送目标已离线，请重新选择"
+	}
+
+	zone := ui.Column(c.Key("file-drop")).AlignSelf(ui.Stretch).Radius(12)
+	over := float32(0)
+	if !a.fileBusy && !a.fileChoosing && zone.FileDragOver() {
+		over = 1
+	}
+	over = zone.AnimateTo("over", over, ui.Snappy)
+	zone.Background(t.Surface.Mix(t.Accent.Alpha(0.08), over))
+	line := t.Border.Mix(t.Accent, over)
+	width := 1 + over
+	empty := !contentSelected
+	zone.Draw(func(p *ui.Painter, r ui.Rect) {
+		box := ui.Rect{X: r.X + width/2, Y: r.Y + width/2, W: r.W - width, H: r.H - width}
+		if empty {
+			p.StrokeDashed(box, line, 12, width)
+			return
 		}
-		zone.Children(func() {
-			if !contentSelected {
-				ui.Text(c, a.tr("把文件拖到这里")).Bold()
+		p.Stroke(box, line, 12, width)
+	})
+	if paths := zone.DroppedFiles(); len(paths) > 0 && !a.fileBusy && !a.fileChoosing {
+		a.selectFile(paths)
+	}
+	zone.Children(func() {
+		if !contentSelected {
+			ui.Column(c).AlignSelf(ui.Stretch).Padding(36, 24).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, sendFileIcon).FontSize(32).TextColor(t.TextMuted.Mix(t.Accent, over))
+				ui.Text(c, a.tr("把文件拖到这里")).FontSize(15).FontWeight(500).TextAlign(ui.Center)
 				if press(ui.Button(c, a.tr("选择文件…")).Label(a.tr("选择要发送的文件，可多选")).Disabled(a.fileBusy || a.fileChoosing)).Clicked() {
 					a.chooseFile()
 				}
-			} else {
+			})
+			return
+		}
+
+		// Selected file or history item summary.
+		ui.Row(c).Padding(16).Gap(12).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
+			icon := fileIcon
+			if a.lsHistoryEntry != nil {
+				icon = historyKindIcon(*a.lsHistoryEntry)
+			}
+			ui.Column(c).Size(40, 40).Radius(8).Background(t.Background).
+				AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+				ui.Icon(c, icon).FontSize(20).TextColor(t.TextMuted)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				if a.lsHistoryEntry != nil {
-					ui.Text(c, a.entryTitle(*a.lsHistoryEntry)).Bold().MaxLines(2)
+					ui.Text(c, a.entryTitle(*a.lsHistoryEntry)).FontSize(14).Bold().MaxLines(2)
 				} else {
-					ui.Text(c, a.fileTitle()).Bold().MaxLines(2).Tooltip(strings.Join(a.filePaths, "\n"))
+					ui.Text(c, a.fileTitle()).FontSize(14).Bold().MaxLines(2).Tooltip(strings.Join(a.filePaths, "\n"))
 				}
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, formatSize(int(a.fileSize))).FontSize(12).TextColor(t.TextMuted)
-					ui.Spacer(c)
-					if !a.fileBusy && ui.Button(c, a.tr("更换…")).Disabled(a.fileChoosing).Clicked() {
+				ui.Text(c, formatSize(int(a.fileSize))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+			})
+			if !a.fileBusy {
+				ui.Row(c).Gap(8).Shrink(0).Children(func() {
+					if ui.Button(c, a.tr("更换…")).Disabled(a.fileChoosing).Clicked() {
 						a.chooseFile()
+					}
+					if ui.Button(c, a.tr("清空")).Disabled(a.fileChoosing).Clicked() {
+						a.clearFileSelection()
 					}
 				})
 			}
 		})
-		if a.fileBusy && !a.fileWaiting {
-			value := float64(0)
-			if a.fileSize > 0 {
-				value = float64(a.fileDone) / float64(a.fileSize)
-			}
-			progressBar(c, value, toneRunning, a.tr("文件发送进度"))
-		}
-		// One status line: the transfer's own message, or the one limit the
-		// buttons cannot show. Being offline needs no line — the button below
-		// already offers to connect.
-		if lsPeer != nil && a.lsSendPINFor == lsPeer.Info.Fingerprint && !a.fileBusy {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("对方 PIN 码")).FontSize(13).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("ls-send-pin"), &a.lsSendPIN).Label(a.tr("对方 PIN 码")).Password().Placeholder(a.tr("输入对方 PIN")).Width(140)
+
+		if len(a.filePaths) > 1 && !a.fileBusy {
+			cardDivider(c)
+			ui.Column(c).Padding(10, 16).Gap(6).AlignSelf(ui.Stretch).Children(func() {
+				limit := min(5, len(a.filePaths))
+				for _, path := range a.filePaths[:limit] {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, fileIcon).FontSize(14).TextColor(t.TextMuted).Shrink(0)
+						ui.Text(c, filepath.Base(path)).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+					})
+				}
+				if len(a.filePaths) > limit {
+					ui.Text(c, a.trf("其余 %d 个文件", "%d more files", len(a.filePaths)-limit)).
+						FontSize(12).TextColor(t.TextMuted)
+				}
 			})
 		}
-		message := a.fileMessage
-		switch {
-		case a.fileCommandHint != "":
-			message = a.fileCommandHint
-		case pairedTarget && !a.fileBusy && !a.fileSent && !link.FileTransfer:
-			message = "对方暂不支持接收文件，请更新对方的 Snapover"
-		case a.lsEnabled && a.lsTargetFP != "" && lsPeer == nil && !a.fileBusy && !a.fileSent:
-			message = "发送目标已离线，请重新选择"
-		}
-		if message != "" {
-			ui.Text(c, a.tr(message)).TextColor(t.TextMuted).MaxLines(4)
-		}
+
 		if a.fileBusy {
-			ui.Row(c).Gap(10).Children(func() {
-				if a.fileControl != nil {
-					label := "暂停"
-					if a.fileControl.Paused() {
-						label = "继续发送"
+			cardDivider(c)
+			ui.Column(c).Padding(14, 16).Gap(10).AlignSelf(ui.Stretch).Children(func() {
+				if !a.fileWaiting {
+					value := float64(0)
+					if a.fileSize > 0 {
+						value = float64(a.fileDone) / float64(a.fileSize)
 					}
-					if ui.Button(c, a.tr(label)).Clicked() {
-						a.fileControl.Pause(!a.fileControl.Paused())
+					progressBar(c, value, toneRunning, a.tr("文件发送进度"))
+				}
+				if message != "" {
+					ui.Text(c, a.tr(message)).FontSize(12).TextColor(t.TextMuted).MaxLines(3)
+				}
+				ui.Row(c).Gap(10).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
+					ui.Text(c, a.tr("关闭窗口后仍会继续传输")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+					if a.fileControl != nil {
+						label := "暂停"
 						if a.fileControl.Paused() {
-							a.fileMessage = "已暂停，点击继续发送可从当前位置恢复"
+							label = "继续发送"
+						}
+						if ui.Button(c, a.tr(label)).Clicked() {
+							a.fileControl.Pause(!a.fileControl.Paused())
+							if a.fileControl.Paused() {
+								a.fileMessage = "已暂停，点击继续发送可从当前位置恢复"
+							}
 						}
 					}
-				}
-				if a.fileCancel != nil && ui.Button(c, a.tr("取消传输")).Clicked() {
-					a.fileCancel()
-				}
+					if a.fileCancel != nil && ui.Button(c, a.tr("取消传输")).Clicked() {
+						a.fileCancel()
+					}
+				})
 			})
-			ui.Text(c, a.tr("关闭窗口后仍会继续传输")).FontSize(12).TextColor(t.TextMuted)
 			return
 		}
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Spacer(c)
-			switch {
-			case a.fileSent:
-				if press(ui.PrimaryButton(c, a.tr("完成"))).Clicked() && a.fileWin != nil {
-					a.fileWin.Close()
+
+		canSendLS := lsPeer != nil && lsPeer.Info.Fingerprint == a.lsTargetFP
+		canSendPaired := pairedTarget && a.fileSelected() && a.lsTargetFP == ""
+		if message != "" || a.fileSent || canSendLS || canSendPaired {
+			cardDivider(c)
+			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
+				if message != "" {
+					color := t.TextMuted
+					if a.fileSent {
+						color = t.Success
+					}
+					ui.Text(c, a.tr(message)).FontSize(13).TextColor(color).MaxLines(3).Grow(1).MinWidth(0)
+				} else {
+					ui.Spacer(c)
 				}
-			case lsPeer != nil && contentSelected && lsPeer.Info.Fingerprint == a.lsTargetFP:
-				if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(a.fileChoosing)).Clicked() {
-					a.sendSelectedToLocalSend(*lsPeer)
+				switch {
+				case a.fileSent:
+					if press(ui.PrimaryButton(c, a.tr("完成"))).Clicked() {
+						a.clearFileSelection()
+					}
+				case canSendLS:
+					if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(a.fileChoosing)).Clicked() {
+						a.sendSelectedToLocalSend(*lsPeer)
+					}
+				case canSendPaired:
+					if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(!link.FileTransfer || a.fileChoosing)).Clicked() {
+						a.sendSelectedFile(false)
+					}
 				}
-			case !online && lsPeer == nil && a.lsHistoryEntry == nil:
-				if ui.Button(c, a.tr("连接设备")).Clicked() {
-					a.show(pageDevices)
-				}
-			case pairedTarget && a.fileSelected() && a.lsTargetFP == "":
-				if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(!link.FileTransfer || a.fileChoosing)).Clicked() {
-					a.sendSelectedFile(false)
-				}
-			}
-		})
+			})
+		}
 	})
+
+	if !contentSelected && message != "" {
+		ui.Text(c, a.tr(message)).FontSize(13).TextColor(t.TextMuted).MaxLines(4)
+	}
 }
 
 func (a *app) updateFiles(fn func()) {
@@ -243,7 +400,7 @@ func (a *app) selectFile(paths []string) {
 
 func (a *app) chooseFile() {
 	a.fileChoosing = true
-	parent := a.fileWin
+	parent := a.win
 	title := a.tr("选择要发送的文件")
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title, Multiple: true})
@@ -344,7 +501,7 @@ func (a *app) sendSelectedFile(background bool) {
 				if len(saved) > 0 && (errors.Is(err, context.Canceled) || errors.Is(err, clipsync.ErrFileOutcomeUnknown)) {
 					a.fileMessage = fmt.Sprintf("已发送 %d/%d 个文件。%s", len(saved), len(paths), a.fileMessage)
 				}
-				if a.fileWin == nil && (large || !background) {
+				if !a.filesPageVisible() && (large || !background) {
 					title := "文件发送失败 · Snapover"
 					if errors.Is(err, context.Canceled) {
 						title = "传输已取消 · Snapover"
@@ -361,7 +518,7 @@ func (a *app) sendSelectedFile(background bool) {
 			} else {
 				a.fileMessage = fmt.Sprintf("已发送 %d 个文件", len(saved))
 			}
-			if !large || a.fileWin == nil {
+			if !large || !a.filesPageVisible() {
 				a.sentFilesNotification(saved, displayName(link.Name, link.ID))
 			}
 		})

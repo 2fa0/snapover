@@ -31,6 +31,7 @@ const (
 	pageSettings = "settings"
 	pageDevices  = "devices"
 	pageHistory  = "history"
+	pageFiles    = "files"
 )
 
 const (
@@ -235,7 +236,6 @@ type app struct {
 	pasteTo                paste.Target
 	dialCancel             context.CancelFunc
 	dialAddr               string
-	fileWin                *mygo.Window
 	transferWin            *mygo.Window
 	transfer               transferProgress
 	networkGuide           *networkGuide
@@ -510,6 +510,7 @@ func (a *app) openMainWindow() {
 			a.closePickPreview()
 		}
 		a.win = nil
+		a.lsSendPIN = ""
 		a.syncTransferHUD()
 		a.menuBarPreviews = [3]*ui.Bitmap{}
 		a.historySearch.reset()
@@ -541,9 +542,6 @@ func (a *app) update(fn func()) {
 		if a.picker != nil {
 			a.picker.Invalidate()
 		}
-		if a.fileWin != nil {
-			a.fileWin.Invalidate()
-		}
 		if a.transferWin != nil {
 			a.transferWin.Invalidate()
 		}
@@ -556,6 +554,13 @@ func (a *app) update(fn func()) {
 
 func (a *app) show(page string) {
 	a.update(func() { a.reveal(page) })
+}
+
+func (a *app) setPage(page string) {
+	if a.page == pageFiles && page != pageFiles {
+		a.lsSendPIN = ""
+	}
+	a.page = page
 }
 
 func (a *app) onNotice(n clipsync.Notice) error {
@@ -624,7 +629,7 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 		if n.Message != "" {
 			a.status = n.Message
 		}
-		a.page = pageDevices
+		a.setPage(pageDevices)
 	case clipsync.NoticeStatus, clipsync.NoticeError:
 		if n.Kind == clipsync.NoticeStatus {
 			if _, skip := syncStageFromStatus(n.Message); skip {
@@ -709,9 +714,6 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 			a.receivedNotification(n)
 		}
 	}
-	if a.fileWin != nil {
-		a.fileWin.Invalidate()
-	}
 	if a.transferWin != nil {
 		a.transferWin.Invalidate()
 	}
@@ -752,18 +754,19 @@ func (a *app) view(c *ui.Context) {
 					ui.Text(c, "Snapover").FontSize(18).Bold()
 				})
 			})
-			if ui.Sidebar(c, &a.page, func() {
+			page := a.page
+			if ui.Sidebar(c, &page, func() {
 				sidebarNavItem(c, pageSettings, settingsIcon, a.tr("设置"))
 				sidebarNavItem(c, pageDevices, deviceIcon, a.tr("连接设备"))
 				sidebarNavItem(c, pageHistory, historyIcon, a.tr("复制历史"))
+				sidebarNavItem(c, pageFiles, sendFileIcon, a.tr("发送文件"))
 			}).Grow(1).Changed() {
 				a.confirm = false
-			}
-			ui.Row(c).Padding(0, 8).AlignSelf(ui.Stretch).Shrink(0).Children(func() {
-				if press(ui.Button(c, a.tr("发送文件")).Grow(1)).Clicked() {
-					a.openFiles()
+				a.setPage(page)
+				if page == pageFiles && a.lsEnabled && a.lsService != nil {
+					a.lsService.Refresh()
 				}
-			})
+			}
 			ui.Column(c).Padding(12).Gap(8).Shrink(0).Children(func() {
 				link, up := a.engine.Link()
 				label := "未连接设备"
@@ -811,6 +814,8 @@ func (a *app) view(c *ui.Context) {
 						pageScroll(c.Key("devices-scroll"), func() { a.devicesPage(c) })
 					case pageHistory:
 						ui.Column(c).Grow(1).FillWidth().Padding(20, 28, 28, 28).Gap(20).Children(func() { a.historyPage(c) })
+					case pageFiles:
+						pageScroll(c.Key("files-scroll"), func() { a.filesPage(c) })
 					default:
 						pageScroll(c.Key("settings-scroll"), func() { a.settingsPage(c) })
 					}

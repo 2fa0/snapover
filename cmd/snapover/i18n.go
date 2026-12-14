@@ -158,10 +158,6 @@ func (a *app) refreshLanguageUI() {
 		mygo.App.SetMenu(a.windowAppMenu())
 	}
 	a.refreshTray()
-	if a.fileWin != nil {
-		a.fileWin.SetTitle(a.tr("发送文件 · Snapover"))
-		a.fileWin.Invalidate()
-	}
 	if a.transferWin != nil {
 		a.transferWin.SetTitle(a.tr("文件同步 · Snapover"))
 		a.transferWin.Invalidate()
@@ -738,7 +734,8 @@ var enStrings = map[string]string{
 	"对方需要 PIN，请在对方设备开启 HTTPS 后重试": "The recipient requires a PIN. Enable HTTPS on that device and try again.",
 	"隐私模式下无法发送历史文本或图片":            "Privacy Mode blocks sending text or images from history",
 	"历史记录中有文件不可用，请重新选择文件":         "Some files in this history entry are unavailable. Select the files again.",
-	"兼容 LocalSend":            "LocalSend Compatibility",
+	"兼容 LocalSend": "LocalSend Compatibility",
+	"需要 LocalSend 1.9+（协议 v2）；使用 PIN 保护需要 1.15+": "Requires LocalSend 1.9+ (protocol v2); PIN protection requires 1.15+",
 	"设备名称":                    "Device Name",
 	"LocalSend 设备名称":          "LocalSend Device Name",
 	"应用 LocalSend 设备名称":       "Apply LocalSend Device Name",
@@ -760,22 +757,23 @@ var enStrings = map[string]string{
 	"存入历史":                    "Save to History",
 	"复制并存入":                   "Copy & Save",
 	"发送目标":                    "Send To",
+	"发送到":                     "Send To",
 	"刷新附近 LocalSend 设备":       "Refresh nearby LocalSend devices",
-	"未发现附近 LocalSend 设备":      "No nearby LocalSend devices found",
-	"对方 PIN 码":                "Recipient PIN",
-	"输入对方 PIN":                "Enter PIN",
-	"发送到 LocalSend":           "Send to LocalSend",
-	"本机与诊断":                   "This Device & Diagnostics",
-	"设备信息":                    "Device Info",
-	"名称":                      "Name",
-	"设备 ID":                   "Device ID",
-	"证书指纹":                    "Certificate Fingerprint",
-	"地址":                      "Address",
-	"没有可用的局域网 IPv4":           "No LAN IPv4 address available",
-	"连接诊断":                    "Connection Diagnostics",
-	"测试连接":                    "Test Connection",
-	"关于与更新":                   "About & Updates",
-	"项目主页":                    "Project Homepage",
+	"未发现附近 LocalSend 设备，请确认在同一局域网且对方版本为 1.9+": "No LocalSend devices found. Check that the recipient is on the same LAN and uses LocalSend 1.9+.",
+	"对方 PIN 码":      "Recipient PIN",
+	"输入对方 PIN":      "Enter PIN",
+	"发送到 LocalSend": "Send to LocalSend",
+	"本机与诊断":         "This Device & Diagnostics",
+	"设备信息":          "Device Info",
+	"名称":            "Name",
+	"设备 ID":         "Device ID",
+	"证书指纹":          "Certificate Fingerprint",
+	"地址":            "Address",
+	"没有可用的局域网 IPv4": "No LAN IPv4 address available",
+	"连接诊断":          "Connection Diagnostics",
+	"测试连接":          "Test Connection",
+	"关于与更新":         "About & Updates",
+	"项目主页":          "Project Homepage",
 
 	// Sync Mode & Copy Shortcut
 	"同步方式": "Sync Mode",
@@ -1109,6 +1107,7 @@ var enStrings = map[string]string{
 	"把文件拖到这里":         "Drop files here",
 	"选择文件…":           "Choose Files…",
 	"更换…":             "Change…",
+	"清空":              "Clear",
 	"文件发送进度":          "File transfer progress",
 	"文件同步进度":          "File sync progress",
 	"文件同步 · Snapover": "File Sync · Snapover",

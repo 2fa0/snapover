@@ -44,8 +44,8 @@ func TestMacFileRequestReachesRunningInstanceWithoutOpeningMainWindow(t *testing
 	t.Cleanup(func() {
 		mygo.RunOnMain(func() {
 			off()
-			if a.fileWin != nil {
-				a.fileWin.Close()
+			if a.win != nil {
+				a.win.Close()
 			}
 		})
 	})
@@ -68,14 +68,14 @@ func TestMacFileRequestReachesRunningInstanceWithoutOpeningMainWindow(t *testing
 	}
 	forward(path)
 	mygo.RunOnMain(func() {
-		if a.win != nil || a.fileWin == nil || !slices.Equal(a.filePaths, []string{path}) || a.fileCommandHint == "" {
-			t.Error("offline request did not retain file in the send window")
+		if a.win == nil || a.page != pageFiles || !slices.Equal(a.filePaths, []string{path}) || a.fileCommandHint == "" {
+			t.Error("offline request did not retain file in the send page")
 		}
 		a.fileBusy = true
 	})
 	forward(filepath.Join(t.TempDir(), "other.txt"))
 	mygo.RunOnMain(func() {
-		if a.win != nil || !slices.Equal(a.filePaths, []string{path}) || !a.fileBusy {
+		if a.win == nil || a.page != pageFiles || !slices.Equal(a.filePaths, []string{path}) || !a.fileBusy {
 			t.Error("busy request replaced the original file")
 		}
 	})
@@ -95,25 +95,25 @@ func TestFinderServiceUsesExistingFileRequestAndRespectsDisable(t *testing.T) {
 	}
 	mygo.RunOnMain(func() {
 		a.cfg.Values.DisableSendTo = true
-		if err := a.receiveFinderFiles([]string{path}, false); err == nil || a.fileWin != nil {
+		if err := a.receiveFinderFiles([]string{path}, false); err == nil || a.win != nil {
 			t.Error("disabled service accepted the request")
 		}
 		a.cfg.Values.DisableSendTo = false
 		if err := a.receiveFinderFiles([]string{path}, false); err != nil {
 			t.Error(err)
 		}
-		if a.win != nil || a.fileWin == nil || !slices.Equal(a.filePaths, []string{path}) {
-			t.Error("Finder request did not reach the existing file window")
+		if a.win == nil || a.page != pageFiles || !slices.Equal(a.filePaths, []string{path}) {
+			t.Error("Finder request did not reach the send page")
 		}
 		a.fileBusy = true
 		if err := a.receiveFinderFiles([]string{filepath.Join(t.TempDir(), "other.txt")}, false); err != nil {
 			t.Error(err)
 		}
-		if !slices.Equal(a.filePaths, []string{path}) || !a.fileBusy || a.win != nil {
+		if !slices.Equal(a.filePaths, []string{path}) || !a.fileBusy || a.win == nil {
 			t.Error("Finder request replaced an ongoing send")
 		}
-		if a.fileWin != nil {
-			a.fileWin.Close()
+		if a.win != nil {
+			a.win.Close()
 		}
 	})
 }

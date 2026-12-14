@@ -114,7 +114,7 @@ func (a *app) findLocalSendPeer(fp string) *localsend.Peer {
 
 func (a *app) localSendSettings(c *ui.Context) {
 	t := c.Theme()
-	if settingSwitch(c, &a.lsEnabled, a.tr("兼容 LocalSend"), "") {
+	if settingSwitch(c, &a.lsEnabled, a.tr("兼容 LocalSend"), a.tr("需要 LocalSend 1.9+（协议 v2）；使用 PIN 保护需要 1.15+")) {
 		a.applyLocalSendToggle()
 	}
 	if a.lsError != "" {
@@ -504,8 +504,13 @@ func (a *app) handleLocalSendTransfer(ev localsend.TransferEvent) {
 	})
 }
 
+const localSendPINRequiredMessage = "对方需要 PIN 码，请输入后重试"
+
 func (a *app) clearLocalSendPIN() {
 	a.lsSendPIN, a.lsSendPINFor = "", ""
+	if a.fileMessage == localSendPINRequiredMessage {
+		a.fileMessage = ""
+	}
 }
 
 func (a *app) selectLocalSendTarget(fingerprint string) {
@@ -532,7 +537,7 @@ func (a *app) sendSelectedToLocalSend(peer localsend.Peer) {
 		pin = strings.TrimSpace(a.lsSendPIN)
 	}
 	confirmation := mygo.MessageOptions{
-		Parent: a.fileWin, Type: mygo.MessageWarning, Title: a.tr("确认明文发送"),
+		Parent: a.win, Type: mygo.MessageWarning, Title: a.tr("确认明文发送"),
 		Message: a.trf("向 %s 发送未加密的内容？", "Send unencrypted content to %s?", peer.DisplayName()),
 		Buttons: []string{a.tr("取消"), a.tr("发送")}, DefaultButton: 0, CancelButton: 0,
 	}
@@ -570,24 +575,17 @@ func (a *app) sendSelectedToLocalSend(peer localsend.Peer) {
 			a.fileBusy, a.lsSending = false, false
 			a.fileCancel = nil
 			a.clearLocalSendPIN()
-			if errors.Is(err, localsend.ErrPINRequired) && a.lsEnabled && a.lsTargetFP == peer.Info.Fingerprint {
-				a.lsSendPINFor = peer.Info.Fingerprint
-				a.fileMessage = "对方需要 PIN 码，请输入后重试"
-				return
-			}
-			if err != nil {
-				switch {
-				case sent > 0:
-					a.fileMessage = a.trf("已发送 %d/%d 个文件：%s", "%d/%d files sent: %s", sent, total, a.tr(err.Error()))
-				case errors.Is(err, localsend.ErrCancelled):
-					a.fileMessage = "已取消传输"
-				default:
-					a.fileMessage = "发送失败：" + err.Error()
-				}
-				return
-			}
-			a.fileSent = true
+			a.fileSent = err == nil
 			switch {
+			case errors.Is(err, localsend.ErrPINRequired) && a.lsEnabled && a.lsTargetFP == peer.Info.Fingerprint:
+				a.lsSendPINFor = peer.Info.Fingerprint
+				a.fileMessage = localSendPINRequiredMessage
+			case err != nil && sent > 0:
+				a.fileMessage = a.trf("已发送 %d/%d 个文件：%s", "%d/%d files sent: %s", sent, total, a.tr(err.Error()))
+			case errors.Is(err, localsend.ErrCancelled):
+				a.fileMessage = "已取消传输"
+			case err != nil:
+				a.fileMessage = "发送失败：" + err.Error()
 			case sent < total:
 				a.fileMessage = a.trf("对方接收了 %d/%d 个文件", "Recipient accepted %d of %d files", sent, total)
 			case total > 1:
@@ -595,10 +593,14 @@ func (a *app) sendSelectedToLocalSend(peer localsend.Peer) {
 			default:
 				a.fileMessage = "已发送"
 			}
-			if a.fileWin == nil {
-				a.queueFileNotification(fileNotification{
-					title: "发送文件 · Snapover", body: peer.DisplayName() + " · " + a.tr(a.fileMessage),
-				})
+			if !a.filesPageVisible() {
+				notice := fileNotification{title: "发送文件 · Snapover", body: peer.DisplayName()}
+				if err != nil && a.lsSendPINFor == "" && !errors.Is(err, localsend.ErrCancelled) {
+					notice.title = "文件发送失败 · Snapover"
+				} else {
+					notice.body += " · " + a.tr(a.fileMessage)
+				}
+				a.queueFileNotification(notice)
 			}
 		})
 	}()
@@ -666,46 +668,37 @@ func (a *app) appendLocalSendMenu(m *ui.Menu, entry history.Entry, fromPicker bo
 	})
 }
 
+func localSendPeerIcon(peer localsend.Peer) *ui.SVG {
+	model := strings.ToLower(peer.Info.DeviceModel)
+	switch {
+	case strings.Contains(model, "iphone"), strings.Contains(model, "ipad"),
+		strings.Contains(model, "macos"), strings.Contains(model, "apple"), strings.Contains(model, "ios"):
+		return appleIcon
+	case strings.Contains(model, "windows"):
+		return windowsIcon
+	default:
+		return deviceIcon
+	}
+}
+
 func (a *app) filesTargetPicker(c *ui.Context, link clipsync.Link, online bool, selected *localsend.Peer) {
-	t := c.Theme()
-	ui.Column(c.Key("ls-targets")).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Text(c, a.tr("发送目标")).FontSize(12).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			if ui.Button(c, a.tr("刷新")).Label(a.tr("刷新附近 LocalSend 设备")).Clicked() {
-				if a.lsService != nil {
-					a.lsService.Refresh()
-				}
+	if (!online || a.lsHistoryEntry != nil) && len(a.lsPeers) == 0 {
+		airDropEmptyTargets(c, a.tr("未发现附近 LocalSend 设备，请确认在同一局域网且对方版本为 1.9+"))
+		return
+	}
+	ui.Row(c.Key("ls-targets")).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
+		if online && a.lsHistoryEntry == nil {
+			isSelected := selected == nil && a.lsTargetFP == ""
+			if airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), isSelected) {
+				a.selectLocalSendTarget("")
 			}
-		})
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if online && a.lsHistoryEntry == nil {
-				var btn ui.Element
-				if selected == nil && a.lsTargetFP == "" {
-					btn = ui.PrimaryButton(c.Key("target-paired"), displayName(link.Name, link.ID))
-				} else {
-					btn = ui.Button(c.Key("target-paired"), displayName(link.Name, link.ID))
-				}
-				if btn.Clicked() {
-					a.selectLocalSendTarget("")
-				}
+		}
+		for _, peer := range a.lsPeers {
+			p := peer
+			isSelected := selected != nil && selected.Info.Fingerprint == p.Info.Fingerprint
+			if airDropTargetTile(c, "ls-"+p.Info.Fingerprint, localSendPeerIcon(p), p.DisplayName(), "LocalSend", isSelected) {
+				a.selectLocalSendTarget(p.Info.Fingerprint)
 			}
-			for _, peer := range a.lsPeers {
-				p := peer
-				label := "LocalSend · " + p.DisplayName()
-				var btn ui.Element
-				if selected != nil && selected.Info.Fingerprint == p.Info.Fingerprint {
-					btn = ui.PrimaryButton(c.Key("ls-"+p.Info.Fingerprint), label)
-				} else {
-					btn = ui.Button(c.Key("ls-"+p.Info.Fingerprint), label)
-				}
-				if btn.Clicked() {
-					a.selectLocalSendTarget(p.Info.Fingerprint)
-				}
-			}
-			if (!online || a.lsHistoryEntry != nil) && len(a.lsPeers) == 0 {
-				ui.Text(c, a.tr("未发现附近 LocalSend 设备")).FontSize(12).TextColor(t.TextMuted)
-			}
-		})
+		}
 	})
 }

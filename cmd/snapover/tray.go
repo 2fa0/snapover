@@ -248,7 +248,7 @@ func (a *app) reveal(page string) {
 	if page == "" {
 		page = pageSettings
 	}
-	a.page = page
+	a.setPage(page)
 	a.openMainWindow()
 	if a.win == nil {
 		return

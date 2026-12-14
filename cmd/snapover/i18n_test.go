@@ -152,14 +152,20 @@ func TestEnglishUISurfaces(t *testing.T) {
 		t.Fatalf("picker missing translated match field: %v", pickTester.Texts())
 	}
 
-	// 4. Send File Window
-	fileTester := ui.NewTester(a.filesView, 460, 340)
+	// 4. Send File Page
+	fileTester := ui.NewTester(a.filesView, 460, 420)
 	fileTester.Frame()
-	for _, want := range []string{"Send File", "Drop files here", "Choose Files…", "Devices"} {
+	for _, want := range []string{"Send To", "Drop files here", "Choose Files…", "Devices"} {
 		if _, ok := fileTester.Find(want); !ok {
 			t.Fatalf("files view missing %q", want)
 		}
 	}
+	a.lsEnabled = true
+	fileTester.Frame()
+	if !fileTester.HasText("the recipient is on the same LAN and uses LocalSend 1.9+") {
+		t.Fatal("LocalSend discovery help should name the recipient’s version requirement")
+	}
+	a.lsEnabled = false
 
 	// 5. Network Guide Window
 	g := &networkGuide{app: a, kind: guideMacLocalNetwork, searchStarted: time.Now()}

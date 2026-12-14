@@ -496,12 +496,14 @@ The app's own executable can also be called directly:
 
 ## LocalSend compatibility
 
-Enable **Settings → Storage & Files → LocalSend → LocalSend Compatibility**, then open
-**Send Files** and choose a nearby LocalSend device. From clipboard history,
-**Send to LocalSend** opens the same send window for a text, image or file entry.
+Enable **Settings → Storage & Files → LocalSend → LocalSend Compatibility**, then switch to
+**Send File** in the sidebar and choose a nearby LocalSend device. From clipboard history,
+**Send to LocalSend** opens the same **Send File** page for a text, image or file entry.
 Only regular files are supported. A batch reports how many files the recipient
 accepted. Short text is sent as a message, and longer text is sent as a
 `message.txt` file.
+If you leave the **Send File** page, Snapover uses system notifications for
+the result or to tell you that the recipient requires a PIN.
 
 Incoming files go to the configured receive folder. Changing the folder applies
 to the next accepted batch. Incoming messages can be saved to history or saved
@@ -509,7 +511,8 @@ and copied. Privacy Mode blocks receiving messages and sending text or images
 from history. Each incoming transfer needs approval. PIN protection adds a
 4–6 character PIN before the approval prompt.
 
-Devices must be on the same physical IPv4 subnet. Discovery uses multicast UDP
+Requires LocalSend **1.9+** (protocol v2); earlier versions cannot discover
+Snapover. PIN protection requires LocalSend **1.15+** (protocol v2.1). Devices must be on the same physical IPv4 subnet. Discovery uses multicast UDP
 `53317`. Incoming transfers use HTTPS on TCP `53317` by default. If the port
 is busy, allow the active port shown in Settings through your firewall. Snapover
 checks the selected HTTPS device’s certificate fingerprint. A device that uses

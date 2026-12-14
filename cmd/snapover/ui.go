@@ -32,6 +32,7 @@ var (
 	appleIcon    = interfaceIcon("platform-apple")
 	windowsIcon  = interfaceIcon("platform-windows")
 	historyIcon  = interfaceIcon("clipboard-document-list")
+	sendFileIcon = interfaceIcon("arrow-up-tray")
 	textIcon     = interfaceIcon("document-text")
 	fileIcon     = interfaceIcon("document")
 	imageIcon    = interfaceIcon("photo")

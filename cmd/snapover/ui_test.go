@@ -86,6 +86,7 @@ func TestMainNavigationRemainsImmediateDuringMotion(t *testing.T) {
 		for _, target := range []struct{ label, page string }{
 			{"设置", pageSettings},
 			{"复制历史", pageHistory},
+			{"发送文件", pageFiles},
 			{"连接设备", pageDevices},
 			{"设置", pageSettings},
 		} {

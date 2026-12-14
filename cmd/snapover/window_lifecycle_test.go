@@ -177,8 +177,8 @@ func TestMainWindowClosedPickerLoadsAndFileRequestsStillWork(t *testing.T) {
 		mygo.RunOnMain(func() {
 			a.closePicker()
 			a.releaseThumbnails()
-			if a.fileWin != nil {
-				a.fileWin.Close()
+			if a.win != nil {
+				a.win.Close()
 			}
 			if a.tray != nil {
 				a.tray.Destroy()
@@ -204,10 +204,10 @@ func TestMainWindowClosedPickerLoadsAndFileRequestsStillWork(t *testing.T) {
 			t.Error("closing main window released thumbnails still used by the picker")
 		}
 		a.handleFileRequest([]string{path}, false)
-		if a.win != nil || a.pendingFileRequest != nil || a.fileWin == nil || !slices.Equal(a.filePaths, []string{path}) {
-			t.Error("file request waited for the closed main window")
+		if a.win == nil || a.page != pageFiles || a.pendingFileRequest != nil || !slices.Equal(a.filePaths, []string{path}) {
+			t.Error("file request did not open the send page")
 		}
-		a.fileWin.Close()
+		a.win.Close()
 		a.closePicker()
 		if a.thumbTimer != nil {
 			a.thumbTimer.Stop()
