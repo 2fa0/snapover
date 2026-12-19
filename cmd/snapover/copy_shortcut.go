@@ -27,7 +27,17 @@ func configuredCopyShortcut(value string) (string, error) {
 	return key, nil
 }
 
+func (a *app) unregisterCopyShortcut() {
+	for _, key := range a.registeredCopyShortcuts {
+		mygo.GlobalShortcut.Unregister(key)
+	}
+	a.registeredCopyShortcuts = nil
+}
+
 func (a *app) registerCopyShortcut() {
+	if a.standalone {
+		return
+	}
 	key, err := configuredCopyShortcut(a.cfg.Values.CopyShortcut)
 	if err == nil {
 		err = a.registerCopyKey(key)

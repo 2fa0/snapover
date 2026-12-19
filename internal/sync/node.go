@@ -22,7 +22,7 @@ func Listen(ctx context.Context, addr string, e *Engine) error {
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
-		e.Stop()
+		e.StopListening()
 	}()
 	e.Log.Info("正在监听", "addr", addr)
 	for {

@@ -34,6 +34,7 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	f.Values.PickerShortcut = "Ctrl+Alt+V"
 	f.Values.CopyShortcut = "Ctrl+Alt+C"
 	f.Values.ManualSync = true
+	f.Values.Standalone = true
 	f.Values.KeepAwake = true
 	f.Values.AllowTailscale = true
 	f.Values.ReceiveDir = dir
@@ -59,6 +60,9 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	}
 	if again.Values.HistoryMaxMB != 512 || again.Values.PickerShortcut != "Ctrl+Alt+V" || again.Values.CopyShortcut != "Ctrl+Alt+C" || !again.Values.ManualSync || !again.Values.KeepAwake || !again.Values.AllowTailscale {
 		t.Fatalf("history or shortcut not restored: %+v", again.Values)
+	}
+	if !again.Values.Standalone {
+		t.Fatal("standalone not restored")
 	}
 	if again.Values.DiscoveryMode != "selected" || len(again.Values.DiscoveryNets) != 1 || again.Values.DiscoveryNets[0] != "en0/192.168.1.0/24" || len(again.Values.DiscoverySeen) != 2 {
 		t.Fatalf("discovery selection not restored: %+v", again.Values)

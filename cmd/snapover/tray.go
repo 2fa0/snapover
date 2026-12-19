@@ -182,7 +182,7 @@ func (a *app) refreshTray() {
 		return
 	}
 	status := a.displayStatus()
-	if a.paused && !a.privacyMode {
+	if a.paused && !a.privacyMode && !a.standalone {
 		status = "已暂停"
 	}
 	if a.engine.IgnoreNextCopyPending() && !a.privacyMode {
@@ -202,7 +202,7 @@ func (a *app) refreshTray() {
 
 func (a *app) trayMenu() *mygo.Menu {
 	// 菜单只放高频动作，不放版本号、连接状态和低频设置项：状态在托盘提示里，页面切换和低频配置在主窗口里。
-	return mygo.NewMenu([]*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{Label: a.tr("快速历史"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openPicker(false, "tray_menu") }},
 		{Label: a.tr("设置"), Click: func(*mygo.MenuItem, *mygo.Window) { a.reveal(pageSettings) }},
 		mygo.Separator(),
@@ -216,7 +216,10 @@ func (a *app) trayMenu() *mygo.Menu {
 				a.setIgnoreNextCopy(item.Checked)
 			},
 		},
-		{
+	}
+	// 单机模式没有可暂停的同步；开关在设置里，菜单不重复一份。
+	if !a.standalone {
+		items = append(items, &mygo.MenuItem{
 			Label:   a.tr("暂停同步"),
 			Type:    mygo.MenuItemCheckbox,
 			Checked: a.paused,
@@ -224,10 +227,10 @@ func (a *app) trayMenu() *mygo.Menu {
 				a.paused = item.Checked
 				a.saveSettings()
 			},
-		},
-		mygo.Separator(),
-		{Label: a.tr("退出"), Role: mygo.RoleQuit},
-	})
+		})
+	}
+	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: a.tr("退出"), Role: mygo.RoleQuit})
+	return mygo.NewMenu(items)
 }
 
 func (a *app) setIgnoreNextCopy(on bool) {
@@ -247,6 +250,9 @@ func (a *app) setIgnoreNextCopy(on bool) {
 func (a *app) reveal(page string) {
 	if page == "" {
 		page = pageSettings
+	}
+	if a.standalone && (page == pageDevices || page == pageFiles) {
+		page = pageHistory
 	}
 	a.setPage(page)
 	a.openMainWindow()

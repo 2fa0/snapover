@@ -24,6 +24,9 @@ func (a *app) handleCLI(ctx context.Context, request control.Request, progress f
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if a.standalone {
+		return "", errors.New("单机模式已开启，没有可发送的设备")
+	}
 	link, online := a.engine.Link()
 	if !online {
 		return "", errors.New("没有在线设备，请先在 Snapover 中连接设备后重试")

@@ -94,6 +94,8 @@ type app struct {
 	tailscaleError            string
 	keepAwakeWorker           keepAwakeSession
 	keepAwakeError            string
+	standalone                bool
+	netCancel                 context.CancelFunc
 	syncMode                  int
 	syncModeError             string
 	historyMaxText            string
@@ -292,13 +294,19 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 	engine.SetFileLimit(cfg.Values.MaxFileMB << 20)
 	devices := engine.Peers.List()
 	explicitPeer := peer != ""
-	if peer == "" {
+	if cfg.Values.Standalone {
+		peer, explicitPeer = "", false
+	} else if peer == "" {
 		for _, dev := range devices {
 			if endpoints := dev.Peer.Endpoints(true); len(endpoints) > 0 {
 				peer = endpoints[0].Addr
 				break
 			}
 		}
+	}
+	initialPage := pageDevices
+	if cfg.Values.Standalone {
+		initialPage = pageHistory
 	}
 	a := &app{
 		engine:              engine,
@@ -319,6 +327,7 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		textOnly:            cfg.Values.TextOnly,
 		keepAwake:           cfg.Values.KeepAwake,
 		allowTailscale:      cfg.Values.AllowTailscale,
+		standalone:          cfg.Values.Standalone,
 		showNetwork:         true,
 		showIgnoredSegments: true,
 		showAddress:         true,
@@ -326,7 +335,7 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		maxTextText:         strconv.Itoa(cfg.Values.MaxTextMB),
 		maxFileText:         strconv.FormatInt(cfg.Values.MaxFileMB, 10),
 		historyMaxText:      strconv.Itoa(cfg.Values.HistoryMaxMB),
-		page:                pageDevices,
+		page:                initialPage,
 		peer:                peer,
 		startupPeerExplicit: explicitPeer,
 		status:              "未连接",
@@ -441,7 +450,7 @@ func (a *app) open(ctx context.Context) {
 	a.restoreLogin()
 	a.restoreKeepAwake()
 	a.initSendTo()
-	a.initLocalSend(ctx)
+	a.initLocalSend()
 	a.startTray()
 	mygo.Screen.OnDisplaysChanged(func() {
 		a.update(func() {
@@ -450,6 +459,9 @@ func (a *app) open(ctx context.Context) {
 			}
 		})
 	})
+	a.discoveryWake = make(chan struct{}, 1)
+	a.discoveryScope.Store(a.selection().Scope())
+	a.startNetwork()
 	if (!mygo.App.WasOpenedAtLogin() && !a.sendToColdLaunch && a.pendingFileRequest == nil) || a.tray == nil {
 		a.openMainWindow()
 	}
@@ -457,20 +469,6 @@ func (a *app) open(ctx context.Context) {
 	a.startPasteTargetWatch(ctx)
 	a.registerPickerShortcut()
 	a.registerCopyShortcut()
-	a.discoveryWake = make(chan struct{}, 1)
-	a.discoveryScope.Store(a.selection().Scope())
-	var lastDiscoveryError string
-	go discovery.Run(ctx, discovery.Device{ID: a.deviceID, Name: a.name, Platform: a.engine.Platform, Addr: portOf(a.listen)}, a.listen, a.currentDiscoveryScope, a.discoveryWake, func(snapshot discovery.Snapshot) {
-		errText := ""
-		if snapshot.Err != nil {
-			errText = snapshot.Err.Error()
-		}
-		if errText != "" && errText != lastDiscoveryError && a.engine.Log != nil {
-			a.engine.Log.Warn("局域网发现失败", "message", snapshot.Message, "err", snapshot.Err)
-		}
-		lastDiscoveryError = errText
-		a.update(func() { a.applyDiscovery(snapshot) })
-	})
 	if a.peer != "" {
 		a.connect()
 	}
@@ -603,6 +601,16 @@ func (a *app) onNotice(n clipsync.Notice) error {
 func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 	if added != nil {
 		a.refreshEntries()
+	}
+	if a.standalone {
+		switch n.Kind {
+		case clipsync.NoticeDial, clipsync.NoticePairing, clipsync.NoticeSync, clipsync.NoticeFile, clipsync.NoticeRemote:
+			return
+		case clipsync.NoticeLocal:
+			// The copy belongs in history, but "not connected" is not a
+			// failure worth reporting on every copy in this mode.
+			n.Message = ""
+		}
 	}
 	if n.DialSeq != 0 && n.DialSeq != a.dialSeq {
 		return
@@ -757,9 +765,13 @@ func (a *app) view(c *ui.Context) {
 			page := a.page
 			if ui.Sidebar(c, &page, func() {
 				sidebarNavItem(c, pageSettings, settingsIcon, a.tr("设置"))
-				sidebarNavItem(c, pageDevices, deviceIcon, a.tr("连接设备"))
+				if !a.standalone {
+					sidebarNavItem(c, pageDevices, deviceIcon, a.tr("连接设备"))
+				}
 				sidebarNavItem(c, pageHistory, historyIcon, a.tr("复制历史"))
-				sidebarNavItem(c, pageFiles, sendFileIcon, a.tr("发送文件"))
+				if !a.standalone {
+					sidebarNavItem(c, pageFiles, sendFileIcon, a.tr("发送文件"))
+				}
 			}).Grow(1).Changed() {
 				a.confirm = false
 				a.setPage(page)
@@ -773,6 +785,8 @@ func (a *app) view(c *ui.Context) {
 				switch {
 				case a.privacyMode:
 					label = "隐私模式"
+				case a.standalone:
+					label = "单机模式"
 				case a.paused:
 					label = "同步已暂停"
 				case up:
@@ -789,7 +803,7 @@ func (a *app) view(c *ui.Context) {
 				if a.status == a.statusError {
 					failure = a.statusError
 				}
-				if failure == "" && !a.paused && !a.privacyMode {
+				if failure == "" && !a.paused && !a.privacyMode && !a.standalone {
 					failure = a.syncFailure
 				}
 				if failure != "" {
@@ -841,8 +855,10 @@ func (a *app) settingsPage(c *ui.Context) {
 	switch a.settingsTab {
 	case settingsTabStorage:
 		settingsGroup(c, a.tr("历史存储"), func() { a.historyStorageSettings(c) })
-		settingsGroup(c, a.tr("文件传输"), func() { a.fileTransferSettings(c) })
-		settingsGroup(c, "LocalSend", func() { a.localSendSettings(c) })
+		if !a.standalone {
+			settingsGroup(c, a.tr("文件传输"), func() { a.fileTransferSettings(c) })
+			settingsGroup(c, "LocalSend", func() { a.localSendSettings(c) })
+		}
 	case settingsTabGeneral:
 		settingsGroup(c, a.tr("通用与外观"), func() {
 			if settingSwitch(c, &a.openAtLogin, a.tr("开机启动"), "") {
@@ -888,66 +904,93 @@ func (a *app) settingsPage(c *ui.Context) {
 			})
 		})
 	default:
-		settingsGroup(c, a.tr("剪贴板同步"), func() {
+		group := a.tr("剪贴板同步")
+		if a.standalone {
+			group = a.tr("剪贴板")
+		}
+		settingsGroup(c, group, func() {
+			on := a.standalone
+			if settingSwitchHelp(c, &on, a.tr("单机模式"), a.tr("不启动监听、设备广播和 LocalSend，只保留本机复制历史和快速粘贴。已配对设备会保留，关闭后恢复同步。")) {
+				a.setStandalone(on)
+			}
+			cardDivider(c)
 			a.privacySettings(c)
-			cardDivider(c)
-			a.syncModeSettings(c)
-			cardDivider(c)
-			if settingSwitch(c, &a.paused, a.tr("暂停同步"), "") {
-				a.saveSettings()
+			if !a.standalone {
+				cardDivider(c)
+				a.syncModeSettings(c)
+				cardDivider(c)
+				if settingSwitch(c, &a.paused, a.tr("暂停同步"), "") {
+					a.saveSettings()
+				}
+				cardDivider(c)
+				if settingSwitch(c, &a.textOnly, a.tr("只同步文本"), "") {
+					a.saveSettings()
+				}
 			}
 			cardDivider(c)
-			if settingSwitch(c, &a.textOnly, a.tr("只同步文本"), "") {
-				a.saveSettings()
-			}
-			cardDivider(c)
-			limitSummary := fmt.Sprintf("%d / %d / %d MB", a.cfg.Values.MaxTextMB, a.cfg.Values.MaxImageMB, a.cfg.Values.MaxFileMB)
-			settingDisclosureSummary(c, a.tr("大小限制"), limitSummary, &a.showSyncLimits, func() {
-				ui.Column(c).Gap(12).Children(func() {
-					settingRow(c, a.tr("文本大小上限"), "", func() {
-						if a.numberInput(c.Key("maxtextmb"), &a.maxTextText, a.tr("文本大小上限，MB"), 1, settings.MaxTextMB, 96).Submitted() {
-							a.saveTextLimit()
-						}
-						ui.Text(c, "MB").TextColor(t.TextMuted)
-						if ui.Button(c, a.tr("应用")).Label(a.tr("应用文本上限")).Clicked() {
-							a.saveTextLimit()
-						}
-					})
-					if a.maxTextError != "" {
-						errorMessage(c, a.tr(a.maxTextError))
-					}
-					cardDivider(c)
-					settingRow(c, a.tr("图片大小上限"), "", func() {
-						if a.numberInput(c.Key("maxmb"), &a.maxImageText, a.tr("图片大小上限，MB"), 1, settings.DefaultMaxImageMB, 96).Submitted() {
-							a.saveSettings()
-						}
-						ui.Text(c, "MB").TextColor(t.TextMuted)
-						if ui.Button(c, a.tr("应用")).Clicked() {
-							a.saveSettings()
-						}
-					})
-					cardDivider(c)
-					settingRow(c, a.tr("文件复制同步上限"), "", func() {
-						if a.numberInput(c.Key("maxfilemb"), &a.maxFileText, a.tr("文件复制同步上限，MB"), 1, settings.MaxFileMB, 96).Submitted() {
-							a.saveFileLimit()
-						}
-						ui.Text(c, "MB").TextColor(t.TextMuted)
-						if ui.Button(c, a.tr("应用")).Label(a.tr("应用文件复制同步上限")).Clicked() {
-							a.saveFileLimit()
-						}
-					})
-					if a.maxFileError != "" {
-						errorMessage(c, a.tr(a.maxFileError))
-					}
-				})
-			})
+			a.syncLimitsSettings(c)
 		})
 		settingsGroup(c, a.tr("快捷键"), func() {
-			a.copyShortcutSettings(c)
-			cardDivider(c)
+			if !a.standalone {
+				a.copyShortcutSettings(c)
+				cardDivider(c)
+			}
 			a.shortcutSettings(c)
 		})
 	}
+}
+
+// syncLimitsSettings shows the limits that apply to syncing. In single-machine
+// mode only the text limit still keeps history entries, so the image and file
+// limits are hidden rather than shown as switches that change nothing.
+func (a *app) syncLimitsSettings(c *ui.Context) {
+	t := c.Theme()
+	limitSummary := fmt.Sprintf("%d / %d / %d MB", a.cfg.Values.MaxTextMB, a.cfg.Values.MaxImageMB, a.cfg.Values.MaxFileMB)
+	if a.standalone {
+		limitSummary = fmt.Sprintf("%d MB", a.cfg.Values.MaxTextMB)
+	}
+	settingDisclosureSummary(c, a.tr("大小限制"), limitSummary, &a.showSyncLimits, func() {
+		ui.Column(c).Gap(12).Children(func() {
+			settingRow(c, a.tr("文本大小上限"), "", func() {
+				if a.numberInput(c.Key("maxtextmb"), &a.maxTextText, a.tr("文本大小上限，MB"), 1, settings.MaxTextMB, 96).Submitted() {
+					a.saveTextLimit()
+				}
+				ui.Text(c, "MB").TextColor(t.TextMuted)
+				if ui.Button(c, a.tr("应用")).Label(a.tr("应用文本上限")).Clicked() {
+					a.saveTextLimit()
+				}
+			})
+			if a.maxTextError != "" {
+				errorMessage(c, a.tr(a.maxTextError))
+			}
+			if a.standalone {
+				return
+			}
+			cardDivider(c)
+			settingRow(c, a.tr("图片大小上限"), "", func() {
+				if a.numberInput(c.Key("maxmb"), &a.maxImageText, a.tr("图片大小上限，MB"), 1, settings.DefaultMaxImageMB, 96).Submitted() {
+					a.saveSettings()
+				}
+				ui.Text(c, "MB").TextColor(t.TextMuted)
+				if ui.Button(c, a.tr("应用")).Clicked() {
+					a.saveSettings()
+				}
+			})
+			cardDivider(c)
+			settingRow(c, a.tr("文件复制同步上限"), "", func() {
+				if a.numberInput(c.Key("maxfilemb"), &a.maxFileText, a.tr("文件复制同步上限，MB"), 1, settings.MaxFileMB, 96).Submitted() {
+					a.saveFileLimit()
+				}
+				ui.Text(c, "MB").TextColor(t.TextMuted)
+				if ui.Button(c, a.tr("应用")).Label(a.tr("应用文件复制同步上限")).Clicked() {
+					a.saveFileLimit()
+				}
+			})
+			if a.maxFileError != "" {
+				errorMessage(c, a.tr(a.maxFileError))
+			}
+		})
+	})
 }
 
 func (a *app) historyPage(c *ui.Context) {
@@ -1441,6 +1484,9 @@ func (a *app) clearSyncFailure() {
 func (a *app) displayStatus() string {
 	if a.privacyMode {
 		return "隐私模式：不记录、不收发剪贴板"
+	}
+	if a.standalone {
+		return "单机模式"
 	}
 	if a.syncFailure != "" && !a.paused {
 		return a.syncFailure

@@ -186,6 +186,15 @@ func main() {
 	}
 	configureLanguage(cfg.Values.Language)
 	configureTheme(cfg.Values.Theme)
+	if cfg.Values.Standalone {
+		if peerAddr != "" {
+			log.Info("单机模式已开启，忽略 -peer", "peer", peerAddr)
+			peerAddr = ""
+		}
+		if *sendFile != "" {
+			log.Info("单机模式已开启，忽略 -send-file", "file", *sendFile)
+		}
+	}
 	historyCapacityErr := hist.SetCapacity(int64(cfg.Values.HistoryMaxMB) << 20)
 	if historyCapacityErr != nil {
 		log.Warn("应用历史容量上限失败", "err", historyCapacityErr)
@@ -231,7 +240,7 @@ func main() {
 		}
 	})
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		if *sendFile != "" {
+		if *sendFile != "" && !cfg.Values.Standalone {
 			uiApp.pendingFileRequest = &fileRequest{paths: append([]string{*sendFile}, flag.Args()...), cold: true}
 		}
 		mygo.App.OnSecondInstance(uiApp.handleSecondInstance)
@@ -241,20 +250,16 @@ func main() {
 		uiApp.quitting = true
 		uiApp.stopLocalSend()
 		cancel()
+		engine.Stop()
 		uiApp.stopKeepAwake()
 		uiApp.hist.CleanOpened()
 	})
 
 	mygo.App.WhenReady(func() {
 		go engine.MaintainClipboardCache(ctx)
-		// Listen before the window so Windows can show the firewall prompt while
-		// the unpaired devices page is explaining that prompt.
-		go func() {
-			if err := clipsync.Listen(ctx, *listen, engine); err != nil && ctx.Err() == nil {
-				log.Error("监听失败", "addr", *listen, "err", err)
-				uiApp.onNotice(clipsync.Notice{Kind: clipsync.NoticeError, Message: "监听失败：" + err.Error()})
-			}
-		}()
+		// open starts the listener and discovery before the window, so Windows
+		// can show the firewall prompt while the devices page explains it, and
+		// single-machine mode can skip both.
 		uiApp.open(ctx)
 		if _, err := control.Start(ctx, dataDir, uiApp.handleCLI); err != nil {
 			log.Error("CLI 服务启动失败", "err", err)

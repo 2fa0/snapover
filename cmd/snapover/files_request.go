@@ -59,6 +59,13 @@ func (a *app) prepareFileRequest(paths []string) bool {
 }
 
 func (a *app) handleFileRequest(paths []string, cold bool) {
+	if a.standalone {
+		a.reportStatusError("单机模式已开启，未发送文件")
+		if a.win != nil || a.tray != nil {
+			a.reveal(pageHistory)
+		}
+		return
+	}
 	if a.root == nil {
 		if a.pendingFileRequest == nil {
 			a.pendingFileRequest = &fileRequest{paths: paths, cold: cold}

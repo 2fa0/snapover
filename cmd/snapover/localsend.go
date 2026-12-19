@@ -19,7 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) initLocalSend(ctx context.Context) {
+func (a *app) initLocalSend() {
 	if a.id == nil {
 		return
 	}
@@ -51,13 +51,6 @@ func (a *app) initLocalSend(ctx context.Context) {
 			a.update(func() { a.handleLocalSendTransfer(ev) })
 		},
 	})
-	if a.lsEnabled {
-		if err := a.lsService.Start(ctx); err != nil {
-			a.lsError = "启动 LocalSend 失败：" + err.Error()
-		} else {
-			a.lsError = ""
-		}
-	}
 }
 
 func (a *app) stopLocalSend() {
@@ -211,6 +204,9 @@ func (a *app) applyLocalSendToggle() {
 }
 
 func (a *app) startLocalSend() error {
+	if a.standalone {
+		return nil
+	}
 	a.lsService.UpdateConfig(a.localSendConfig())
 	ctx := a.root
 	if ctx == nil {

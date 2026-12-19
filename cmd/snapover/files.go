@@ -20,6 +20,10 @@ import (
 )
 
 func (a *app) openFiles() {
+	if a.standalone {
+		a.reveal(pageHistory)
+		return
+	}
 	if a.lsEnabled && a.lsService != nil {
 		a.lsService.Refresh()
 	}

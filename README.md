@@ -87,7 +87,7 @@ When two computers sit on the same desk, the friction isn't moving bytes—it's 
   </tr>
 </table>
 
-**Also inside:** pair a Mac with a Windows PC, two Macs, or two Windows PCs; customizable shortcuts, full-text history search, image previews and zoom, automatic updates, English and Chinese interfaces, and optional Tailscale connectivity.
+**Also inside:** pair a Mac with a Windows PC, two Macs, or two Windows PCs; customizable shortcuts, full-text history search, image previews and zoom, automatic updates, English and Chinese interfaces, optional Tailscale connectivity, and a standalone mode that binds no port and advertises nothing.
 
 > [!NOTE]
 > Clipboard file/folder batches are capped at 20 MB by default and can be adjusted. This limit does **not** apply to sending files directly. See [features and behaviour](docs/features.md) for all limits and edge cases.

@@ -144,8 +144,17 @@ func (e *Engine) Disconnect() {
 	}
 }
 
+// Stop closes the listener's connections, pairing attempts and resumable file
+// state. Use it when the process is done with the engine.
 func (e *Engine) Stop() {
 	e.resumeFiles.close()
+	e.StopListening()
+}
+
+// StopListening ends the current connections and pairing attempts without
+// closing resumable file state, so a later Listen in the same process can still
+// resume transfers. Turning sync off for a while must not need a restart.
+func (e *Engine) StopListening() {
 	e.authMu.Lock()
 	e.authEpoch++
 	e.pairingUntil = time.Time{}

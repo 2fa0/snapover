@@ -138,7 +138,16 @@ image editor still syncs as an image.
   remote writes and pastes from this app's own history do not consume it. The
   state is not persisted, and pause is not a substitute for it.
 - Settings can pause sync, sync text only, change the text and image limits and
-  enable launch at login.
+  enable launch at login. Settings → Clipboard sync also has Standalone mode:
+  it stops the TLS listener, mDNS discovery, LocalSend and the Finder / Windows
+  send entries, leaving local history and quick paste. Paired devices,
+  certificates and history are kept; turning it off listens again and resumes
+  sync without pairing again. The macOS local-network prompt and the Windows
+  firewall prompt only appear while the mode is off. CLI and other send
+  requests report that standalone mode is on instead of waiting for a peer.
+  macOS declares the Finder service in the app bundle, so its menu item cannot
+  be hidden by the app; invoking it in this mode returns that explanation
+  instead of sending.
 - Settings → Clipboard sync switches between automatic and manual. In manual
   mode an ordinary copy only enters local history and incoming content is still
   accepted; "Copy and sync" sends the selected text, image, file or folder.

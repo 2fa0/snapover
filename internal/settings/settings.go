@@ -81,9 +81,13 @@ type Values struct {
 	CopyShortcut         string `json:"copy_shortcut,omitempty"`
 	ManualSync           bool   `json:"manual_sync,omitempty"`
 	AllowTailscale       bool   `json:"allow_tailscale,omitempty"`
-	HistoryMaxMB         int    `json:"history_max_mb"`
-	Language             string `json:"language,omitempty"`
-	Theme                string `json:"theme,omitempty"`
+	// Standalone keeps the app off the network: no listener, discovery,
+	// LocalSend or shell send entries. Pairing, history and identity are kept,
+	// so turning it off restores sync without pairing again.
+	Standalone   bool   `json:"standalone,omitempty"`
+	HistoryMaxMB int    `json:"history_max_mb"`
+	Language     string `json:"language,omitempty"`
+	Theme        string `json:"theme,omitempty"`
 
 	WindowsNetworkGuideDismissed bool `json:"windows_network_guide_dismissed,omitempty"`
 	MacNetworkGuideDismissed     bool `json:"mac_network_guide_dismissed,omitempty"`

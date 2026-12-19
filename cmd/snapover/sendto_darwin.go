@@ -30,12 +30,23 @@ func (a *app) initSendTo() {
 		}
 		return
 	}
+	a.setNetworkSendTo(!a.cfg.Values.DisableSendTo && !a.standalone)
+}
+
+// setNetworkSendTo installs or removes the Finder entry. Single-machine mode
+// turns it off without touching the saved preference; the native service itself
+// is declared in the signed bundle, so macOS may still list it and the app
+// rejects the request instead.
+func (a *app) setNetworkSendTo(on bool) {
 	if mygo.App.IsPackaged() {
-		a.setSendTo(!a.cfg.Values.DisableSendTo, false)
+		a.setSendTo(on, false)
 	}
 }
 
 func (a *app) receiveFinderFiles(paths []string, cold bool) error {
+	if a.standalone {
+		return errors.New("单机模式已开启，请先在设置中关闭单机模式再发送文件")
+	}
 	if a.quitting || a.cfg.Values.DisableSendTo {
 		return errors.New("请在 Snapover 设置中启用 Finder 发送文件服务")
 	}

@@ -301,6 +301,9 @@ func (a *app) connectDevice(id, addr string) {
 }
 
 func (a *app) applyDiscovery(snapshot discovery.Snapshot) {
+	if a.standalone {
+		return
+	}
 	if snapshot.Scope != nil && !snapshot.Scope.Equal(a.currentDiscoveryScope()) {
 		return
 	}
