@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/discovery"
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/lan"
@@ -19,7 +20,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestAutomaticFallbackKeepsItsLiveController(t *testing.T) {
+func connectedTestApps(t *testing.T) (*app, *app) {
+	t.Helper()
 	a, b := interfaceTestApp(t), interfaceTestApp(t)
 	left, err := identity.LoadOrCreate(t.TempDir())
 	if err != nil {
@@ -67,6 +69,11 @@ func TestAutomaticFallbackKeepsItsLiveController(t *testing.T) {
 	if _, err := a.engine.Peers.Allow(right.DeviceID, right.Fingerprint, "B", "macos", "192.168.1.30:47821"); err != nil {
 		t.Fatal(err)
 	}
+	return a, b
+}
+
+func TestAutomaticFallbackKeepsItsLiveController(t *testing.T) {
+	a, b := connectedTestApps(t)
 	// Prevent an erroneous replacement controller from dialing a real network.
 	root, stop := context.WithCancel(context.Background())
 	stop()
@@ -78,12 +85,12 @@ func TestAutomaticFallbackKeepsItsLiveController(t *testing.T) {
 	a.dialCancel = cancel
 	target := a.dialTarget
 	link, _ := a.engine.Link()
-	a.apply(clipsync.Notice{Kind: clipsync.NoticeStatus, PeerID: right.DeviceID, Message: "已连接 B", SessionID: link.SessionID}, nil)
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeStatus, PeerID: b.engine.LocalID, Message: "已连接 B", SessionID: link.SessionID}, nil)
 	defer a.stopDial()
 	if dial.Err() != nil || a.dialTarget != target {
 		t.Fatal("fallback success restarted the controller owning the live connection")
 	}
-	if a.targetPeerID != right.DeviceID {
+	if a.targetPeerID != b.engine.LocalID {
 		t.Fatal("the UI did not adopt the connected candidate")
 	}
 }
@@ -393,6 +400,71 @@ func TestExplicitPeerDoesNotQueueOtherPairedDevice(t *testing.T) {
 	for _, c := range a.dialTarget.Candidates() {
 		if c.PeerID == "work" {
 			t.Fatalf("pinned discovery queued work: %+v", a.dialTarget.Candidates())
+		}
+	}
+}
+
+func TestFirstCopyOnConnectedSession(t *testing.T) {
+	a, b := connectedTestApps(t)
+	for _, app := range []*app{a, b} {
+		link, _ := app.engine.Link()
+		app.board = app.engine.Board
+		app.dialTarget = clipsync.NewDialTarget(link.ID, app.dialSeq, nil)
+		app.apply(clipsync.Notice{Kind: clipsync.NoticeStatus, PeerID: link.ID, SessionID: link.SessionID}, nil)
+	}
+	board := a.board.(*pasteTestBoard)
+	tt := ui.NewTester(a.view, 960, 640)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if len(board.writes) != 0 || !tt.HasText("复制测试文本") {
+		t.Fatal("first connection must offer an opt-in copy")
+	}
+	board.err = io.ErrClosedPipe
+	clickInterface(t, tt, "复制测试文本")
+	if !tt.HasText("复制测试文本") || len(board.writes) != 0 {
+		t.Fatal("failed copy should allow retry")
+	}
+	board.err = nil
+	clickInterface(t, tt, "复制测试文本")
+	if len(board.writes) != 1 || board.writes[0].Kind != clip.KindText || board.writes[0].Text != "你好，Snapover！" || tt.HasText("复制测试文本") {
+		t.Fatal("expected one local copy and dismissal")
+	}
+	link, _ := a.engine.Link()
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeStatus, PeerID: link.ID, SessionID: link.SessionID}, nil)
+	if a.firstCopySession != "" {
+		t.Fatal("status updates must not repeat onboarding")
+	}
+	n := clipsync.Notice{Kind: clipsync.NoticeRemote, PeerID: a.engine.LocalID, Item: board.writes[0]}
+	b.apply(n, nil)
+	if b.pendingToast.text != "" || b.firstCopySession == "" {
+		t.Fatal("history-only receipt must not invite a paste")
+	}
+	b.root = t.Context()
+	b.clipboardOwner = func() string { return "" }
+	n.Written = true
+	b.apply(n, nil)
+	if b.pendingToast.text == "" || b.firstCopySession != "" {
+		t.Fatal("written text should replace the copy action with a paste hint")
+	}
+}
+
+func TestFirstCopySkipAndPolicy(t *testing.T) {
+	a := interfaceTestApp(t)
+	board := &pasteTestBoard{}
+	a.board = board
+	a.firstCopySession = "demo"
+	tt := ui.NewTester(func(c *ui.Context) { a.firstCopyCard(c, clipsync.Link{SessionID: "demo"}) }, 640, 300)
+	clickInterface(t, tt, "跳过")
+	if a.firstCopySession != "" || len(board.writes) != 0 {
+		t.Fatal("skipping must not write the clipboard")
+	}
+	for _, configure := range []func(*app){
+		func(a *app) { a.paused = true }, func(a *app) { a.privacyMode = true },
+		func(a *app) { a.syncMode = 1 }, func(a *app) { a.standalone = true },
+	} {
+		app := interfaceTestApp(t)
+		configure(app)
+		if app.canTryCopy() {
+			t.Fatal("offered a copy without automatic sync")
 		}
 	}
 }

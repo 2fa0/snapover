@@ -22,6 +22,7 @@ import (
 	"github.com/2fa0/snapover/internal/paste"
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
+	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
@@ -151,6 +152,8 @@ type app struct {
 	discoveryMessage  string
 	discoveryScope    atomic.Value
 	discoveryWake     chan struct{}
+	pairSearchStarted time.Time
+	firstCopySession  string
 	segments          []segmentRow
 	targetPeerID      string
 	coldTargetID      string
@@ -274,6 +277,15 @@ type app struct {
 	lsHistoryEntry *history.Entry
 	lsIncoming     *localsend.IncomingRequest
 	lsIncomingWin  *mygo.Window
+
+	webLang    atomic.Value // language snapshot for HTTP handlers
+	webAccess  *webclip.Service
+	webEnabled bool
+	webCancel  context.CancelFunc
+	webError   string
+	webWin     *mygo.Window
+	webAddress string
+	webQR      *ui.Bitmap
 }
 
 func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id *identity.Identity, listen string, addrs []string, peer string) *app {
@@ -328,7 +340,7 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		keepAwake:           cfg.Values.KeepAwake,
 		allowTailscale:      cfg.Values.AllowTailscale,
 		standalone:          cfg.Values.Standalone,
-		showNetwork:         true,
+		showNetwork:         len(devices) > 0 || cfg.Values.AllowTailscale,
 		showIgnoredSegments: true,
 		showAddress:         true,
 		maxImageText:        strconv.Itoa(cfg.Values.MaxImageMB),
@@ -349,6 +361,7 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		lsPortText:  strconv.Itoa(cfg.Values.LocalSendPort),
 		lsPIN:       cfg.Values.LocalSendPIN,
 		lsAllowText: !cfg.Values.LocalSendDisableText,
+		webEnabled:  cfg.Values.WebAccessEnabled,
 	}
 	if cfg.Values.LocalSendRequirePIN {
 		a.lsReceiveMode = 1
@@ -451,6 +464,7 @@ func (a *app) open(ctx context.Context) {
 	a.restoreKeepAwake()
 	a.initSendTo()
 	a.initLocalSend()
+	a.initWebAccess()
 	a.startTray()
 	mygo.Screen.OnDisplaysChanged(func() {
 		a.update(func() {
@@ -508,6 +522,7 @@ func (a *app) openMainWindow() {
 			a.closePickPreview()
 		}
 		a.win = nil
+		a.firstCopySession = ""
 		a.lsSendPIN = ""
 		a.syncTransferHUD()
 		a.menuBarPreviews = [3]*ui.Bitmap{}
@@ -555,6 +570,9 @@ func (a *app) show(page string) {
 }
 
 func (a *app) setPage(page string) {
+	if page != pageDevices {
+		a.firstCopySession = ""
+	}
 	if a.page == pageFiles && page != pageFiles {
 		a.lsSendPIN = ""
 	}
@@ -654,8 +672,12 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 			a.reportStatusError(n.Message)
 		}
 		a.status = n.Message
+		firstPair := len(a.devices) == 0
 		a.devices = a.engine.Peers.List()
 		if link, up := a.engine.Link(); up && n.PeerID == link.ID && n.Kind == clipsync.NoticeStatus {
+			if firstPair && a.isPaired(link.ID) && a.page == pageDevices && a.canTryCopy() {
+				a.firstCopySession = link.SessionID
+			}
 			if a.targetPeerID != link.ID {
 				a.targetPeerID = link.ID
 				if p, ok := a.engine.Peers.Get(link.ID); ok {
@@ -679,6 +701,20 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 			}
 		}
 	case clipsync.NoticeLocal, clipsync.NoticeRemote:
+		if a.firstCopySession != "" {
+			link, up := a.engine.Link()
+			if n.Kind == clipsync.NoticeRemote && n.Written && n.Item.Kind == clip.KindText &&
+				up && link.SessionID == a.firstCopySession && link.ID == n.PeerID && a.canTryCopy() {
+				key := "Ctrl+V"
+				if runtime.GOOS == "darwin" {
+					key = "⌘V"
+				}
+				a.toast(a.trf("已收到文字，在文本框里按 %s 粘贴", "Text received. Press %s in a text field to paste.", key))
+			}
+			if n.Kind == clipsync.NoticeLocal || n.Written {
+				a.firstCopySession = ""
+			}
+		}
 		if n.Kind == clipsync.NoticeLocal {
 			a.applySyncStage(n)
 		} else if n.Message != "" {
@@ -825,7 +861,13 @@ func (a *app) view(c *ui.Context) {
 				ui.Column(c).Grow(1).FillWidth().Children(func() {
 					switch a.page {
 					case pageDevices:
-						pageScroll(c.Key("devices-scroll"), func() { a.devicesPage(c) })
+						pending, waiting := a.engine.PendingPair()
+						key := "devices-scroll"
+						if waiting {
+							// Reset scroll and button identity for each TLS handshake.
+							key = fmt.Sprintf("pair-%d", pending.Token)
+						}
+						pageScroll(c.Key(key), func() { a.devicesPage(c, pending, waiting) })
 					case pageHistory:
 						ui.Column(c).Grow(1).FillWidth().Padding(20, 28, 28, 28).Gap(20).Children(func() { a.historyPage(c) })
 					case pageFiles:
@@ -858,6 +900,7 @@ func (a *app) settingsPage(c *ui.Context) {
 		if !a.standalone {
 			settingsGroup(c, a.tr("文件传输"), func() { a.fileTransferSettings(c) })
 			settingsGroup(c, "LocalSend", func() { a.localSendSettings(c) })
+			settingsGroup(c, a.tr("手机访问"), func() { a.webAccessSettings(c) })
 		}
 	case settingsTabGeneral:
 		settingsGroup(c, a.tr("通用与外观"), func() {

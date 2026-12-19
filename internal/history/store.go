@@ -317,6 +317,17 @@ func (s *Store) Thumb(id string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(s.dir, "thumbs", entry.ThumbFile))
 }
 
+// Find returns one recorded entry by ID. Callers read it for its metadata; the
+// slices inside are shared with the store and must not be modified.
+func (s *Store) Find(id string) (Entry, bool) {
+	if err := s.errDisabled(); err != nil {
+		return Entry{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.findLocked(id)
+}
+
 // Item rebuilds a clipboard item so the history page can write it back.
 func (s *Store) Item(id string) (clip.Item, error) {
 	return s.readItem(id, false)
@@ -372,6 +383,30 @@ func (s *Store) readItem(id string, forPaste bool) (clip.Item, error) {
 		return clip.PNGForPaste(data)
 	}
 	return clip.FromPNG(data)
+}
+
+// ImageBytes returns the stored original PNG without decoding it, so handing
+// the file to a browser does not pay for a decode.
+func (s *Store) ImageBytes(id string) ([]byte, error) {
+	entry, ok := s.Find(id)
+	if !ok || entry.Kind != string(clip.KindImage) || entry.ImageFile == "" {
+		return nil, os.ErrNotExist
+	}
+	f, err := os.Open(filepath.Join(s.dir, "blobs", entry.ImageFile))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > clip.MaxImageBytes {
+		return nil, os.ErrInvalid
+	}
+	data := make([]byte, info.Size())
+	_, err = io.ReadFull(f, data)
+	return data, err
 }
 
 // Image decodes an original for display without hashing or making another copy.

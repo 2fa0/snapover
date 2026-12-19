@@ -238,7 +238,7 @@ func (a *app) saveTailscaleSetting() {
 	}
 }
 
-func (a *app) tailscaleDeviceAddress(c *ui.Context, dev clipsync.Device, waiting bool) {
+func (a *app) tailscaleDeviceAddress(c *ui.Context, dev clipsync.Device) {
 	if addr := dev.Peer.LANAddress(); addr != "" {
 		kv(c, a.tr("局域网地址"), addr)
 	}
@@ -252,7 +252,7 @@ func (a *app) tailscaleDeviceAddress(c *ui.Context, dev clipsync.Device, waiting
 		ui.Text(c, a.tr("填写该设备的 Tailscale IPv4，验证设备身份后保存。")).FontSize(12).TextColor(c.Theme().TextMuted)
 		submit := ui.TextInput(c.Key("tailscale-address"), &a.editTailscaleAddr).Label(a.tr("Tailscale IPv4 地址")).Placeholder(a.tr("100.x.y.z，端口可省略")).Submitted()
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, a.tr("验证并连接")).Disabled(waiting || !a.allowTailscale).Clicked() || (submit && !waiting && a.allowTailscale) {
+			if ui.Button(c, a.tr("验证并连接")).Disabled(!a.allowTailscale).Clicked() || (submit && a.allowTailscale) {
 				a.connectTailscaleAddress(dev.ID)
 			}
 			if ui.Button(c, a.tr("取消编辑")).Clicked() {
@@ -265,14 +265,14 @@ func (a *app) tailscaleDeviceAddress(c *ui.Context, dev clipsync.Device, waiting
 			if dev.Peer.TailscaleAddr != "" {
 				label = a.tr("修改 Tailscale 地址")
 			}
-			btn := ui.Button(c, label).Disabled(waiting || !a.allowTailscale)
+			btn := ui.Button(c, label).Disabled(!a.allowTailscale)
 			if !a.allowTailscale {
 				btn.Tooltip(a.tr("在本页下方开启 Tailscale 连接后，可添加或使用此地址。"))
 			}
 			if btn.Clicked() {
 				a.editTailscaleID, a.editTailscaleAddr = dev.ID, dev.Peer.TailscaleAddr
 			}
-			if dev.Peer.TailscaleAddr != "" && ui.Button(c, a.tr("删除 Tailscale 地址")).Disabled(waiting).Clicked() {
+			if dev.Peer.TailscaleAddr != "" && ui.Button(c, a.tr("删除 Tailscale 地址")).Clicked() {
 				a.removeTailscaleAddress(dev.ID)
 			}
 		})

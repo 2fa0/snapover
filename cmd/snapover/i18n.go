@@ -154,6 +154,11 @@ func (a *app) saveLanguageChoice(selected int) {
 }
 
 func (a *app) refreshLanguageUI() {
+	a.webLang.Store(a.lang())
+	if a.webWin != nil {
+		a.webWin.SetTitle(a.tr("手机访问 · Snapover"))
+		a.webWin.Invalidate()
+	}
 	if a.root != nil && runtime.GOOS == "darwin" {
 		mygo.App.SetMenu(a.windowAppMenu())
 	}
@@ -876,6 +881,17 @@ var enStrings = map[string]string{
 	"还没有检查过更新。": "Never checked for updates.",
 
 	// Devices Page & Connections & Segments
+	"复制失败，请重试": "Copy failed. Try again.",
+	"本机地址":     "This computer",
+	"两台电脑接入同一局域网，分别点击「添加设备」。":  "Join the same local network and click Add Device on both computers.",
+	"只需在一台电脑上选择对方，点击「配对」。":     "On just one computer, click Pair next to the other computer.",
+	"两台电脑上的六位码完全一致时，才在两端分别确认。": "Confirm on both computers only if all six digits match.",
+	"请在另一台电脑上确认配对。":            "Confirm pairing on the other computer.",
+	"你好，Snapover！": "Hello, Snapover!",
+	"复制测试文本":       "Copy Test Text",
+	"已在本机复制，试试在另一台 Mac 上按 ⌘V":  "Copied here. Try ⌘V on the other Mac.",
+	"已在本机复制，试试在另一台电脑上按 Ctrl+V": "Copied here. Try Ctrl+V on the other computer.",
+	"已在本机复制，试试在另一台电脑上粘贴":       "Copied here. Try pasting on the other computer.",
 	"添加设备":    "Add Device",
 	"正在添加设备":  "Adding device",
 	"取消添加":    "Cancel",
@@ -1198,4 +1214,25 @@ var enStrings = map[string]string{
 	"历史不可用，其他功能仍可使用":     "History is unavailable; other features still work",
 	"历史维护失败，请在设置中重新应用上限": "History maintenance failed; re-apply the limit in Settings",
 	"CLI 服务启动失败":         "Failed to start CLI service",
+
+	// Web access for phones
+	"手机访问": "Phone Access",
+	"网页访问": "Web Access",
+	"通过明文 HTTP 分享历史，仅在可信局域网开启": "History is shared over plain HTTP. Use only on trusted networks.",
+	"二维码":                 "QR Code",
+	"显示手机扫码的二维码":          "Show the QR code for your phone",
+	"%d 台设备已连接":           "%d devices connected",
+	"断开":                  "Disconnect",
+	"断开所有已连接的设备":          "Disconnect every connected device",
+	"手机访问 · Snapover":     "Phone Access · Snapover",
+	"用手机相机扫描":             "Scan with your phone camera",
+	"刷新二维码":               "New QR Code",
+	"重新生成二维码":             "Create a new QR code",
+	"启动网页访问失败：":           "Could not start web access: ",
+	"网页访问没有在运行":           "Web access is not running",
+	"无法生成二维码":             "Could not create the QR code",
+	"无法生成二维码：":            "Could not create the QR code: ",
+	"隐私模式开启时暂停访问":         "Paused while Privacy Mode is on",
+	"没有可用的局域网 IPv4 地址":    "No LAN IPv4 address available",
+	"保存设置失败，请检查数据目录权限后重试": "Failed to save the setting; check write access to the data folder and try again",
 }

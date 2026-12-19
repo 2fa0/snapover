@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/2fa0/snapover/internal/clip"
+	"github.com/2fa0/snapover/internal/discovery"
 	"github.com/2fa0/snapover/internal/history"
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/lan"
@@ -670,5 +672,41 @@ func TestSidebarHeaderShowsTheLogoOnce(t *testing.T) {
 	}
 	if !tt.HasText("Snapover") {
 		t.Fatal("the wordmark left the header the logo joined")
+	}
+}
+
+func TestFirstPairDiscoveryActions(t *testing.T) {
+	a := interfaceTestApp(t)
+	wake := make(chan struct{}, 2)
+	a.discoveryWake = wake
+	tt := ui.NewTester(a.view, 960, 640)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	clickInterface(t, tt, "重新搜索")
+	if len(wake) != 1 || !a.engine.PairingUntil().IsZero() {
+		t.Fatal("search should refresh discovery without enabling pairing")
+	}
+	clickInterface(t, tt, "添加设备")
+	if len(wake) != 2 {
+		t.Fatal("opening pairing should refresh discovery")
+	}
+	a.discovered = []discovery.Device{{ID: "peer", Name: "demo", Addr: "192.168.1.20:47821"}}
+	tt.Frame()
+	if !tt.HasText("demo") || tt.HasText("重新搜索") || !tt.HasText("只需在一台电脑") {
+		t.Fatal("expected one-sided initiation guidance with the discovered device")
+	}
+}
+
+func TestPairConfirmationFocus(t *testing.T) {
+	a := interfaceTestApp(t)
+	pending := clipsync.PendingPair{Code: "012345", Name: "demo", Expires: time.Now().Add(time.Minute)}
+	tt := ui.NewTester(func(c *ui.Context) { a.devicesPage(c, pending, true) }, 640, 480)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !tt.HasText(pending.Code) || !tt.HasText("拒绝配对") || !tt.HasText("确认配对") || tt.HasText("对端地址") || tt.HasText("附近的设备") {
+		t.Fatal("verification should focus on this request")
+	}
+	pending.Confirmed = true
+	tt.Frame()
+	if !tt.HasText("请在另一台电脑") || !tt.HasText("取消添加") || tt.HasText("拒绝配对") || !tt.HasText(pending.Code) {
+		t.Fatal("keep code and cancel available while waiting for the peer")
 	}
 }

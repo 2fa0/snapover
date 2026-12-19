@@ -249,6 +249,7 @@ func main() {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		uiApp.quitting = true
 		uiApp.stopLocalSend()
+		uiApp.stopWebAccess()
 		cancel()
 		engine.Stop()
 		uiApp.stopKeepAwake()

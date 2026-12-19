@@ -18,10 +18,6 @@ type segmentRow struct {
 	checked   bool
 }
 
-func liveSegmentRows() []segmentRow {
-	return segmentRows(lan.IPv4())
-}
-
 func segmentRows(addrs []lan.Addr) []segmentRow {
 	type group struct {
 		addr lan.Addr

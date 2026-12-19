@@ -75,6 +75,7 @@ type Values struct {
 	LocalSendPIN         string `json:"localsend_pin,omitempty"`
 	LocalSendRequirePIN  bool   `json:"localsend_require_pin,omitempty"`
 	LocalSendDisableText bool   `json:"localsend_disable_text,omitempty"`
+	WebAccessEnabled     bool   `json:"web_access_enabled,omitempty"`
 	PickerShortcut       string `json:"picker_shortcut,omitempty"`
 	PickerWidth          int    `json:"picker_width,omitempty"`
 	PickerHeight         int    `json:"picker_height,omitempty"`

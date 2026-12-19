@@ -1,24 +1,40 @@
 package main
 
 import (
+	"net"
 	"time"
 
+	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/discovery"
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/lan"
+	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) devicesPage(c *ui.Context) {
+func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting bool) {
 	t := c.Theme()
-	pending, waiting := a.engine.PendingPair()
 	until := a.engine.PairingUntil()
 	adding := time.Now().Before(until)
+	if a.firstCopySession != "" {
+		link, up := a.engine.Link()
+		if adding || waiting || !up || link.SessionID != a.firstCopySession || !a.canTryCopy() {
+			a.firstCopySession = ""
+		} else {
+			a.firstCopyCard(c, link)
+		}
+	}
 	if adding || waiting {
 		c.After(time.Second)
 	}
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
+			if len(a.devices) == 0 && !waiting {
+				ui.Text(c, a.trf("本机 · %s", "This computer · %s", a.name)).Bold().SingleLine()
+				if !adding {
+					ui.Text(c, a.tr("两台电脑接入同一局域网，分别点击「添加设备」。"))
+				}
+			}
 			if adding && !waiting {
 				ui.Text(c, a.trf("等待配对 · %d 秒", "Waiting to pair · %ds", max(0, int(time.Until(until).Seconds())+1))).FontSize(12).TextColor(t.TextMuted)
 			}
@@ -27,6 +43,8 @@ func (a *app) devicesPage(c *ui.Context) {
 		if !adding && !waiting {
 			if press(ui.PrimaryButton(c, a.tr("添加设备"))).Clicked() {
 				a.engine.SetPairing(true)
+				a.pairSearchStarted = time.Now()
+				a.retryDiscovery()
 				a.status = "正在添加设备"
 			}
 		} else if ui.Button(c, a.tr("取消添加")).Clicked() {
@@ -37,32 +55,11 @@ func (a *app) devicesPage(c *ui.Context) {
 			a.status = "已取消添加设备"
 		}
 	})
-	if !waiting {
-		a.networkSetupHint(c)
-	}
 	if waiting {
-		ui.Column(c.Key("pair-confirmation")).Padding(24).Gap(14).Radius(12).
-			Background(t.Surface).Border(1, t.Accent).Transition(ui.ElementTransition{
-			Duration: 180 * time.Millisecond, Enter: &ui.Motion{Y: 6},
-		}).Children(func() {
-			ui.Text(c, a.tr("核对校验码")).FontSize(18).Bold()
-			ui.Textf(c, "%s · %s", a.displayName(pending.Name, pending.PeerID), a.tr(platformLabel(pending.Platform))).TextColor(t.TextMuted)
-			ui.Text(c, pending.Code).FontSize(40).Bold().FontFeatures("tnum").Selectable().Padding(6, 0)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				label := a.tr("确认配对")
-				if pending.Confirmed {
-					label = a.tr("等待对方确认")
-				}
-				if press(ui.PrimaryButton(c, label).Disabled(pending.Confirmed)).Clicked() {
-					a.engine.ConfirmPair(pending.Token, true)
-				}
-				if press(ui.Button(c, a.tr("拒绝配对")).Disabled(pending.Confirmed)).Clicked() {
-					a.engine.ConfirmPair(pending.Token, false)
-				}
-			})
-			ui.Text(c, a.trf("剩余 %d 秒", "%ds remaining", max(0, int(time.Until(pending.Expires).Seconds())+1))).FontSize(12).TextColor(t.TextMuted)
-		})
+		a.pairConfirmation(c, pending)
+		return
 	}
+	a.networkSetupHint(c)
 
 	if len(a.devices) > 0 {
 		settingsGroup(c, a.tr("已配对设备"), func() {
@@ -85,7 +82,7 @@ func (a *app) devicesPage(c *ui.Context) {
 						}
 						statusLabel(c, a.tr(state), color, pending)
 						endpoints := dev.Peer.Endpoints(a.allowTailscale)
-						if !online && ui.Button(c, a.tr("连接")).Disabled(waiting || len(endpoints) == 0).Clicked() {
+						if !online && ui.Button(c, a.tr("连接")).Disabled(len(endpoints) == 0).Clicked() {
 							a.connectDevice(dev.ID, endpoints[0].Addr)
 						}
 						if ui.Button(c, a.tr("详情")).Clicked() {
@@ -103,7 +100,7 @@ func (a *app) devicesPage(c *ui.Context) {
 								Enter:    &ui.Motion{Collapse: true},
 								Exit:     &ui.Motion{Collapse: true},
 							}).Children(func() {
-							a.tailscaleDeviceAddress(c, dev, waiting)
+							a.tailscaleDeviceAddress(c, dev)
 							ui.Column(c).Gap(4).Children(func() {
 								ui.Text(c, a.tr("证书指纹")).FontSize(12).TextColor(t.TextMuted)
 								ui.Text(c, identity.FormatFingerprint(dev.Peer.Fingerprint)).Selectable().FontSize(12).FontFeatures("tnum")
@@ -133,12 +130,16 @@ func (a *app) devicesPage(c *ui.Context) {
 		})
 	}
 
-	if !waiting && (len(a.devices) == 0 || adding || a.discoveryMessage != "") {
+	if len(a.devices) == 0 || adding || a.discoveryMessage != "" {
 		settingsGroup(c, a.tr("附近的设备"), func() {
+			stopped := a.selection().Stopped()
 			count := 0
 			for _, dev := range a.discovered {
 				if a.isPaired(dev.ID) {
 					continue
+				}
+				if count == 0 && adding {
+					ui.Text(c, a.tr("只需在一台电脑上选择对方，点击「配对」。")).TextColor(t.TextMuted)
 				}
 				count++
 				ui.Row(c.Key("found-"+dev.ID)).Gap(12).Padding(4, 0).AlignItems(ui.Center).Children(func() {
@@ -153,17 +154,30 @@ func (a *app) devicesPage(c *ui.Context) {
 					if connecting {
 						label = a.tr("正在连接")
 					}
-					if ui.Button(c, label).Disabled(waiting || connecting).Clicked() {
+					if ui.Button(c, label).Disabled(connecting).Clicked() {
 						a.connectDevice(dev.ID, dev.Addr)
 					}
 				})
 			}
-			if count == 0 && a.discoveryMessage == "" {
-				emptyState(c, deviceIcon, a.tr("暂未发现其他电脑"), "", func() {
-					if len(a.devices) == 0 && !a.showAddress {
-						if ui.Button(c, a.tr("手填地址")).Clicked() {
-							a.showAddress = true
-						}
+			if count == 0 && stopped && a.discoveryMessage == "" {
+				ui.Text(c, a.tr("发现已停止。勾选网段或通过地址连接。")).TextColor(t.TextMuted)
+			}
+			if count == 0 && !stopped {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					remaining := networkGuideSearchDelay - time.Since(a.pairSearchStarted)
+					if remaining > 0 && a.discoveryMessage == "" {
+						c.After(remaining)
+						ui.Text(c, a.tr("正在搜索同一网络内的电脑…")).TextColor(t.TextMuted)
+					} else if a.discoveryMessage == "" {
+						ui.Text(c, a.tr("暂未发现其他电脑")).TextColor(t.TextMuted)
+					}
+					ui.Spacer(c)
+					if ui.Button(c, a.tr("重新搜索")).Disabled(remaining > 0 && a.discoveryMessage == "").Clicked() {
+						a.pairSearchStarted = time.Now()
+						a.retryDiscovery()
+					}
+					if !a.showAddress && ui.Button(c, a.tr("手填地址")).Clicked() {
+						a.showAddress = true
 					}
 				})
 			}
@@ -172,7 +186,15 @@ func (a *app) devicesPage(c *ui.Context) {
 			}
 		})
 	}
+	addrs := lan.IPv4()
 	settingCardDisclosure(c, a.tr("通过地址连接"), &a.showAddress, func() {
+		if (len(a.devices) == 0 || adding) && a.addressRoute == 0 {
+			for _, addr := range addrs {
+				if !addr.Virtual {
+					kv(c, a.tr("本机地址"), net.JoinHostPort(addr.IP.String(), portOf(a.listen)))
+				}
+			}
+		}
 		placeholder := a.tr("192.168.1.20，端口可省略")
 		if a.addressRoute == 1 {
 			placeholder = a.tr("100.x.y.z，端口可省略")
@@ -181,14 +203,14 @@ func (a *app) devicesPage(c *ui.Context) {
 			ui.Segmented(c, &a.addressRoute, a.tr("局域网"), "Tailscale").Label(a.tr("连接方式")).Shrink(0)
 			submit := ui.TextInput(c.Key("peer"), &a.peer).Label(a.tr("对端地址")).
 				Placeholder(placeholder).Grow(1).MinWidth(180).Submitted()
-			if ui.Button(c, a.tr("连接地址")).Disabled(waiting).Shrink(0).Clicked() || (submit && !waiting) {
+			if ui.Button(c, a.tr("连接地址")).Shrink(0).Clicked() || submit {
 				a.connectAddress()
 			}
 		})
 	})
 	settingCardDisclosure(c, a.tr("广播网段与配对管理"), &a.showNetwork, func() {
 		ui.Column(c).Gap(14).Children(func() {
-			a.broadcastSection(c)
+			a.broadcastSection(c, segmentRows(addrs))
 			cardDivider(c)
 			a.tailscaleSettings(c)
 			if len(a.devices) > 0 {
@@ -214,9 +236,8 @@ func (a *app) devicesPage(c *ui.Context) {
 	})
 }
 
-func (a *app) broadcastSection(c *ui.Context) {
+func (a *app) broadcastSection(c *ui.Context, rows []segmentRow) {
 	t := c.Theme()
-	rows := liveSegmentRows()
 	sel := a.selection()
 	var physical, virtual []segmentRow
 	var keys []string
@@ -349,4 +370,68 @@ func (a *app) clearPairs() {
 	a.peer = ""
 	a.targetPeerID = ""
 	a.status = "已解除全部配对并断开连接"
+}
+
+func (a *app) pairConfirmation(c *ui.Context, pending clipsync.PendingPair) {
+	t := c.Theme()
+	ui.Column(c.Key("pair-confirmation")).Padding(24).Gap(14).Radius(12).
+		Background(t.Surface).Border(1, t.Accent).Transition(ui.ElementTransition{
+		Duration: 180 * time.Millisecond, Enter: &ui.Motion{Y: 6},
+	}).Children(func() {
+		ui.Text(c, a.tr("核对校验码")).FontSize(18).Bold()
+		ui.Textf(c, "%s · %s", a.displayName(pending.Name, pending.PeerID), a.tr(platformLabel(pending.Platform))).TextColor(t.TextMuted)
+		ui.Text(c, pending.Code).FontSize(40).Bold().FontFeatures("tnum").Selectable().Padding(6, 0)
+		ui.Text(c, a.trf("剩余 %d 秒", "%ds remaining", max(0, int(time.Until(pending.Expires).Seconds())+1))).FontSize(12).TextColor(t.TextMuted)
+		if pending.Confirmed {
+			ui.Text(c, a.tr("请在另一台电脑上确认配对。"))
+			return
+		}
+		ui.Text(c, a.tr("两台电脑上的六位码完全一致时，才在两端分别确认。"))
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if press(ui.PrimaryButton(c, a.tr("确认配对"))).Clicked() {
+				a.engine.ConfirmPair(pending.Token, true)
+			}
+			if press(ui.Button(c, a.tr("拒绝配对"))).Clicked() {
+				a.engine.ConfirmPair(pending.Token, false)
+			}
+		})
+	})
+}
+
+func (a *app) canTryCopy() bool {
+	return !a.standalone && !a.paused && !a.privacyMode && a.syncMode == 0
+}
+
+func (a *app) firstCopyCard(c *ui.Context, link clipsync.Link) {
+	sample := a.tr("你好，Snapover！")
+	ui.Column(c.Key("first-copy-"+link.SessionID)).Gap(12).Padding(16).Radius(12).
+		Background(c.Theme().Surface).Border(1, c.Theme().Accent).Children(func() {
+		ui.Text(c, sample).FontSize(18).Bold()
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.PrimaryButton(c, a.tr("复制测试文本")).Clicked() {
+				// A local write already goes through the clipboard watcher. Sending
+				// separately would duplicate the copy and bypass normal filtering.
+				item, err := clip.FromText(sample)
+				if err == nil {
+					err = a.board.Write(item)
+				}
+				if err != nil {
+					a.notify(toastFailure, "复制失败，请重试")
+					return
+				}
+				a.firstCopySession = ""
+				switch link.Platform {
+				case "macos":
+					a.toast("已在本机复制，试试在另一台 Mac 上按 ⌘V")
+				case "windows":
+					a.toast("已在本机复制，试试在另一台电脑上按 Ctrl+V")
+				default:
+					a.toast("已在本机复制，试试在另一台电脑上粘贴")
+				}
+			}
+			if ui.Button(c, a.tr("跳过")).Clicked() {
+				a.firstCopySession = ""
+			}
+		})
+	})
 }

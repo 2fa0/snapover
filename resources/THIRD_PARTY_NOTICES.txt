@@ -765,7 +765,8 @@ github.com/hashicorp/golang-lru/v2 v2.0.7 — simplelru/LICENSE_list
 Source: https://pkg.go.dev/github.com/hashicorp/golang-lru/v2@v2.0.7
 ==============================================================================
 
-This license applies to simplelru/list.go
+This license applies to simplelru/list.go and rsc.io/qr v0.2.0
+Source: https://pkg.go.dev/rsc.io/qr@v0.2.0
 
 Copyright (c) 2009 The Go Authors. All rights reserved.
 

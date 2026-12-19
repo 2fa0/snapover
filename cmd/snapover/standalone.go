@@ -25,6 +25,7 @@ func (a *app) startNetwork() {
 			a.lsError = ""
 		}
 	}
+	a.startWebAccess()
 	go func() {
 		if err := clipsync.Listen(ctx, a.listen, a.engine); err != nil && ctx.Err() == nil {
 			if a.engine.Log != nil {
@@ -63,6 +64,7 @@ func (a *app) stopNetwork() {
 	}
 	a.engine.StopListening()
 	a.stopLocalSend()
+	a.stopWebAccess()
 	a.setNetworkSendTo(false)
 	a.unregisterCopyShortcut()
 	a.discovered = nil

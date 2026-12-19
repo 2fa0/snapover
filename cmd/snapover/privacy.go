@@ -52,6 +52,13 @@ func (a *app) applyPrivacyPolicy() {
 			a.fileCancel()
 		}
 	}
+	// The phone page serves the same history, so privacy mode closes it and
+	// reopening it needs a new code.
+	if a.privacyMode {
+		a.stopWebAccess()
+	} else {
+		a.startWebAccess()
+	}
 }
 
 // privacyRules turns the saved list into what the engine matches: entries
