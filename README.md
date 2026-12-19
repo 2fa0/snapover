@@ -5,20 +5,19 @@
 <h1 align="center">Snapover</h1>
 
 <p align="center">
-  <strong>Copy here. Paste there.</strong><br><br>
-  Universal Clipboard, except your other computer runs Windows.<br>
-  Share one clipboard across Mac and Windows—text, screenshots, files, and entire folders<br>
-  over a direct, encrypted LAN connection.<br>
-  <strong>No account. No cloud. No Electron.</strong>
+  <strong>在 Mac 上 <code>⌘C</code>，在 Windows 上 <code>Ctrl+V</code>。</strong><br>
+  文字、截图、文件，甚至整个文件夹。<br>
+  局域网直连 · 无需账号 · 免费开源
+</p>
+
+<!-- 双机实际操作演示（录屏 GIF 或 MP4）放在这里；暂无素材时先用界面截图 -->
+
+<p align="center">
+  <img src="docs/images/showcase_zh.png" alt="Snapover 主界面与快速粘贴" width="900" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/2fa0/snapover/releases"><strong>⬇ Download Snapover</strong></a> •
-  <a href="#-everyday-workflows">Workflows</a> •
-  <a href="#-highlights">Highlights</a> •
-  <a href="#-get-started">Get started</a> •
-  <a href="#-command-line">CLI</a> •
-  <a href="#-build-from-source">Build</a>
+  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>下载 macOS 版</strong></a>&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>下载 Windows 版</strong></a>
 </p>
 
 <p align="center">
@@ -30,148 +29,144 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> | <a href="README_zh.md">简体中文</a>
-</p>
-
-<p align="center">
-  <img src="docs/images/showcase.png" alt="Snapover main window and quick paste" width="900" />
+  <strong>简体中文</strong> | <a href="README_en.md">English</a>
 </p>
 
 ---
 
-<p align="center">
-  <strong>Text · Images · Files · Folders</strong><br>
-  No chat app workarounds. No USB drive. No send dialog. Just copy and paste.
-</p>
+## 为什么需要 Snapover
 
-## ⚡ Everyday workflows
+苹果的通用剪贴板只在自家设备之间生效。一旦桌上同时摆着一台 Mac 和一台 Windows，想在这边复制、去那边粘贴，系统就帮不上忙了。
 
-When two computers sit on the same desk, the friction isn't moving bytes—it's breaking focus:
+于是每天都要绕不少弯路：传段文字或链接，得开聊天软件给自己发消息；截了张图，要先保存、发过去、再翻下载目录；导几个文件，不是插 U 盘就是等网盘同步。每多这一步，手头正在做的事就被打断一次。
 
-- **Select files or an entire folder on Mac and hit `⌘C`** → Switch to Windows Explorer and hit `Ctrl+V`. The directory tree lands intact—no zipping required.
-- **Take a screenshot on Windows** → Switch back to your Mac doc and press `⌘V` directly, instead of saving, sending, and hunting through Downloads.
-- **Pipe terminal output straight to the other clipboard** → `cat error.log | snapover send text --stdin`, ready to paste on the other machine.
+Snapover 省掉的正是中间这些动作。两台电脑连上同一个局域网，配对一次，之后就只剩最顺手的习惯：在这边复制，去那边粘贴。不用开中转软件，不用记文件名，也不用专门留着窗口。
 
-## ✨ Highlights
+## 实际使用场景
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>📁 Even folders work with <code>⌘C</code> / <code>Ctrl+V</code></h3>
-      Copy a code snippet, screenshot, file, or whole folder in Finder or Explorer and paste it on the other computer with the directory structure preserved—no zipping or send dialog.
-    </td>
-    <td width="50%" valign="top">
-      <h3>⚡ Instant local clipboard history</h3>
-      Press <code>⌥⌘V</code> on macOS or <code>Alt+V</code> on Windows to search your history. Hit Enter to paste into the app you were using, pin frequent items, and paste the top nine with a number shortcut.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>📦 Big files without the clipboard</h3>
-      Use Finder Services, Windows “Send to”, or the CLI to save files straight into the other computer’s receiving folder. Pause, resume, and reconnect interrupted transfers with no app-imposed file size limit.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔒 Private by design</h3>
-      Devices connect directly over TLS 1.3. First pairing uses a six-digit code confirmed on both computers; later connections verify the pinned certificate. No account, cloud relay, or telemetry.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🛡️ Passwords stay put. Rules stay yours.</h3>
-      Content marked by a password manager is neither saved to history nor sent. Choose automatic or manual sync, pause everything, sync text only, exclude selected apps, or ignore just the next copy.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🪶 Native Go UI. Scriptable CLI.</h3>
-      Built with Go and MyGo using native OS controls instead of an embedded browser. The bundled <code>snapover-cli</code> brings text, images, and files straight into scripts and terminal workflows.
-    </td>
-  </tr>
-</table>
+- **跨电脑搬文件和整个文件夹**：在 Mac 的 Finder 里选中几个文件或整个目录按 `⌘C`，切到 Windows 资源管理器按 `Ctrl+V`，目录结构和文件内容原样落地，不用压缩打包，也不用先上传再下载。
+- **截图直接贴进另一台电脑的文档**：在 Windows 上截完图，回到 Mac 按 `⌘V` 就能直接粘进文档或聊天框，不用先存到本地、挑文件发过去，事后还得清一遍下载目录。
+- **链接、文字和临时片段随手粘**：在一边查资料、抄验证码或核对表格，复制一下就能在另一边直接用，不用再拿聊天软件当自己的中转站。
 
-**Also inside:** pair a Mac with a Windows PC, two Macs, or two Windows PCs; customizable shortcuts, full-text history search, image previews and zoom, automatic updates, English and Chinese interfaces, optional Tailscale connectivity, and a standalone mode that binds no port and advertises nothing.
+## 安装与配对
 
-> [!NOTE]
-> Clipboard file/folder batches are capped at 20 MB by default and can be adjusted. This limit does **not** apply to sending files directly. See [features and behaviour](docs/features.md) for all limits and edge cases.
+### 1. 两台电脑都装上
+
+从 [Releases](https://github.com/2fa0/snapover/releases/latest) 下载对应的安装包：
+
+- **macOS 13+**：Apple Silicon 用 `snapover-<版本>-arm64.dmg`，Intel 用 `snapover-<版本>-amd64.dmg`，打开后把 Snapover 拖进「应用程序」。
+- **Windows 10/11 x64**：解压 `Snapover-<版本>-windows-x64.zip`，保留同目录文件并运行 `Snapover.exe`。在 exe 旁放一个空的 `portable.flag`，数据就会保存到同目录的 `data/` 文件夹。
 
 <details>
-<summary><strong>🤔 How does it compare to Maccy, Ditto, or LocalSend?</strong></summary>
+<summary><strong>遇到系统安全拦截或发现不了设备？点此查看放行说明</strong></summary>
 
 <br>
 
-Snapover overlaps with a few great, focused tools. If one of them is all you need, use it:
-
-| What you mostly need | Better fit |
-| :--- | :--- |
-| Clipboard history on one Mac | [Maccy](https://maccy.app) |
-| Clipboard history on one Windows PC | [Ditto](https://ditto-cp.sourceforge.io) |
-| Occasional file transfers between devices | [LocalSend](https://localsend.org) |
-| **Two computers on the same desk, moving text, screenshots, files, history, and CLI output both ways** | **Snapover** |
+- **macOS**：目前使用 ad-hoc 签名，尚未公证。右键 `Snapover.app` 选择「打开」，或执行 `xattr -cr /Applications/Snapover.app`。没有 Developer ID 时，安装包只能在打包那台 Mac 上直接打开。系统请求「本地网络」权限时请允许。
+- **Windows**：尚未进行代码签名，SmartScreen 可能需要选择「更多信息 → 仍要运行」。防火墙需放行入站 TCP `47821`，自动发现还需要 UDP `5353`；配对前可在「连接设备」页一键添加防火墙规则。
 
 </details>
 
-## 🚀 Get started
+### 2. 配对一次，以后自动连
 
-### 1. Install Snapover on both computers
+1. 两台电脑接入同一局域网，分别打开「连接设备」并点击「添加设备」。
+2. **只在一台电脑上**找到对方的名称，点击「配对」。列表为空时点「重新搜索」，或在「通过地址连接」里输入另一台电脑显示的「本机地址」，点「连接地址」。
+3. 核对两边显示相同的**六位配对码**，然后在**两台电脑上分别确认**。
 
-Download the latest package from [**Releases**](https://github.com/2fa0/snapover/releases):
+配对完成后，Snapover 会记住对方并自动重连；双方确认前不会同步任何内容。
 
-- **macOS 13+**: choose `snapover-<version>-arm64.dmg` for Apple silicon or `snapover-<version>-amd64.dmg` for Intel, then drag Snapover into **Applications**.
-- **Windows 10/11 x64**: extract `Snapover-<version>-windows-x64.zip` and run `Snapover.exe`, keeping the accompanying files together. Add an empty `portable.flag` beside it to store data in a local `data/` folder.
+### 3. 复制，切到另一台，粘贴
 
-<details>
-<summary><strong>Hit a security prompt or connection issue? View first-launch notes</strong></summary>
+日常用法就这一步。Snapover 常驻菜单栏或系统托盘，关掉窗口也照常同步。
 
-<br>
+手动同步、网段选择、多设备与连接排查见[功能与行为细节](docs/features.md)。
 
-- **macOS:** builds are currently ad-hoc signed and not notarised. Right-click `Snapover.app` and choose **Open**, or run `xattr -cr /Applications/Snapover.app`. Without a Developer ID, a build opens directly only on the Mac that produced it. Allow **Local Network** access when macOS asks.
-- **Windows:** builds are not code signed, so SmartScreen may require **More info → Run anyway**. Allow inbound TCP `47821`; automatic discovery also uses UDP `5353`. The **Connect devices** page can add the firewall rule before pairing.
+## 剪贴板历史
 
-</details>
+平时复制过的内容都会留在本机历史里。刚粘完一条又想用上一条，或者忘了刚才截的图放哪了，不必再切回去重找一遍。
 
-### 2. Pair once
+- 按 `⌥⌘V`（Windows 为 `Alt+V`）唤出快速历史，输入关键词全文搜索，回车直接贴进当前应用。
+- 常用地址、模板或片段可以置顶，前九项用 `⌘1`–`⌘9`（Windows 为 `Ctrl+1`–`Ctrl+9`）一键贴出。
+- 图片和长文本自带预览；图片行悬停出大图，点「放大查看」可在独立窗口里缩放和平移。
+- 默认保留 1000 条或 30 天，容量上限 2 GB，都在「设置 → 历史存储」里调整。
 
-1. Open **Connect devices → Add device** on both computers.
-2. Select the other computer, or enter its address manually if discovery cannot find it. The default port is `47821`.
-3. Check that both screens show the same **six-digit code**, then confirm on **both** computers.
-
-Snapover remembers the paired device and reconnects automatically. Nothing is synced before both sides confirm.
-
-### 3. Copy. Switch computers. Paste.
-
-That is the whole workflow. Snapover stays in the menu bar or system tray; closing its window does not stop synchronization.
-
-For manual sync, network selection, multiple devices and connection troubleshooting, see [features and behaviour](docs/features.md).
-
-## ⌘ Shortcuts
-
-| Action | macOS | Windows |
+| 操作 | macOS | Windows |
 | --- | --- | --- |
-| Open quick history | `⌥⌘V` or `Cmd+Shift+V` | `Alt+V` |
-| Copy and sync in manual mode | `⌥⌘C` | `Ctrl+Alt+C` |
-| Paste one of the first nine pinned items | `⌘1`–`⌘9` | `Ctrl+1`–`Ctrl+9` |
-| Write to the clipboard without pasting | `⌥Enter` | `Alt+Enter` |
-| Pin or unpin the selected item | `⌘⇧P` | `Ctrl+Shift+P` |
-| Delete the selected item | `⌘⇧⌫` | `Ctrl+Shift+Backspace` |
+| 唤出复制历史 | `⌥⌘V` 或 `Cmd+Shift+V` | `Alt+V` |
+| 手动模式下复制并同步 | `⌥⌘C` | `Ctrl+Alt+C` |
+| 粘贴前九个置顶条目 | `⌘1`–`⌘9` | `Ctrl+1`–`Ctrl+9` |
+| 只写入剪贴板，不直接粘贴 | `⌥Enter` | `Alt+Enter` |
+| 置顶／取消置顶选中条目 | `⌘⇧P` | `Ctrl+Shift+P` |
+| 删除选中条目 | `⌘⇧⌫` | `Ctrl+Shift+Backspace` |
 
-Every shortcut can be changed in Settings. Quick paste on macOS requires **System Settings → Privacy & Security → Accessibility** permission.
+所有快捷键都能在设置里改。macOS 的快捷粘贴需要在「系统设置 → 隐私与安全性 → 辅助功能」中授权。
 
-## 💻 Command line
+## 隐私与安全
 
-The included `snapover-cli` reuses the desktop app’s existing pairing and connection—no second setup and no send window. Put it on your `PATH`, or alias it as `snapover`, then:
+- **点对点加密直连**：设备之间通过 TLS 1.3 直接通信，不经过任何服务器。首次配对需两端核对六位码并分别确认，之后按保存的证书指纹校验；解除配对会立即撤销信任并断开连接。
+- **自动跳过密码**：密码管理器标记为敏感的内容既不写入历史，也不会被发送。
+- **一键隐私模式**：临时处理敏感信息时打开「隐私模式」，不记录本机复制，也不收不发；关掉之后从新的复制事件恢复，不补发期间被忽略的内容。
+- **数据只留在本机**：剪贴板数据、配对记录和历史都保存在本地（macOS 为 `~/Library/Application Support/Snapover`，Windows 为 `%AppData%\Snapover`）。没有遥测，不自动上传日志；日志不记录剪贴板正文、图片字节或私钥。
+- 发现安全问题请参照 [SECURITY.md](SECURITY.md) 私下反馈，不要在公开场合披露细节。
+
+## 更多高级功能
+
+- **复制粘贴文件与文件夹**：Finder 或资源管理器里的多选文件和整个文件夹都能直接跨机粘贴，保留目录结构与空目录。整批默认上限 20 MB，可在「设置 → 剪贴板同步 → 大小限制」调整。
+- **主动发送大文件**：通过 Finder「服务」、Windows「发送到」或主界面，把文件直接放进对方的接收文件夹，不改动当前剪贴板。支持多选、暂停、续传和断线重连，不设应用层大小上限；目前只支持普通文件，文件夹请直接复制粘贴。
+- **按自己的习惯控制同步**：自动或手动同步、随时暂停、只同步文字、按应用排除或改成白名单、只忽略下一次复制，每项各有独立开关。
+- **跨网络也能连**：两台电脑不在同一局域网时，接上 Tailscale 并在 Snapover 里开启，就能走加密点对点连接；默认仍只用物理网段发现和连接。
+- **单机模式**：不需要跨机同步时，可以只保留本机历史和快速粘贴，不监听端口，也不广播设备。
+- **与 LocalSend 互通**：在「设置 → 存储与文件 → LocalSend」开启「兼容 LocalSend」，就能在「发送文件」页选择附近的 LocalSend 设备；收到的文件进入接收文件夹。
+- **手机网页访问**：在「设置 → 存储与文件 → 手机访问」开启「网页访问」再扫码，Android 和 iPhone 都能直接在浏览器里复制历史里的文本、保存图片、下载文件，不用安装任何应用。网页使用明文 HTTP，仅在可信局域网开启。
+- **其他设置**：自定义快捷键、中英文界面、开机启动、自动更新；Windows 上还能在传输期间保持唤醒。
+
+限制一览：
+
+| 项目 | 默认值 | 说明 |
+| --- | --- | --- |
+| 文字 | 1 MB | 设置里可调 1–20 MB，按字节计算 |
+| 图片 | 20 MB | 超过上限的图片只留在本机历史 |
+| 复制粘贴的文件批次 | 20 MB | 可在设置里调整，不影响主动发送 |
+| 历史 | 1000 条 / 30 天 / 2 GB | 超限先清理未置顶记录，置顶记录不会自动删除 |
+
+已知限制：
+
+- **远程桌面**：Windows RDP 会话请关闭剪贴板共享，否则 `rdpclip.exe` 可能在 Snapover 接收成功后覆盖内容。
+- **图片格式**：以 PNG 传输，透明通道得以保留；Windows 上另提供一份 24 位位图给只认该格式的应用，在这些应用里粘贴会丢掉透明区域。
+- **暂未内置**：公网发现与中继、富文本同步。
+
+<details>
+<summary><strong>和 Maccy / Ditto / LocalSend 有什么区别？</strong></summary>
+
+<br>
+
+Snapover 和这几个优秀的开源工具各有所长：只需要其中一样时，用对应的工具就够。
+
+| 你的主要需求 | 更合适的选择 |
+| :--- | :--- |
+| 只在一台 Mac 上管理复制历史 | [Maccy](https://maccy.app) |
+| 只在一台 Windows 上管理复制历史 | [Ditto](https://ditto-cp.sourceforge.io) |
+| 偶尔在设备之间发文件 | [LocalSend](https://localsend.org) |
+| **两台电脑摆在同一个桌面，文字、截图、文件、历史、终端高频来回走** | **Snapover** |
+
+</details>
+
+## 开发与构建
+
+Snapover 的界面用 Go 和 [MyGo](https://github.com/egoist/mygo) 直接调用系统原生控件，没有嵌入式浏览器，也不是 Electron 套壳。
+
+安装包里自带命令行工具 `snapover-cli`，直接复用桌面应用已经建立的配对与连接，不必二次配置。写脚本或把终端里的报错送去另一台电脑时直接调用即可：
 
 ```sh
-snapover send file './report.pdf' './screenshot.png'
-snapover send text 'hello'
-snapover send image './screenshot.jpg'
-cat ./notes.txt | snapover send text --stdin
+snapover send file './报告.pdf' './截图.png'
+snapover send text '你好'
+snapover send image './截图.jpg'
+cat ./error.log | snapover send text --stdin
 ```
 
-Files land in the other computer’s receiving folder; text and images go to its clipboard. With no online device, the command fails immediately instead of queueing.
+文件进入对端的接收文件夹，文字和图片写进对端剪贴板。完整说明见[命令行指南](docs/cli.md)。
 
-See the [CLI guide](docs/cli.md) for macOS and Windows setup, PowerShell examples, options and exit codes.
-
-## 🔧 Build from source
-
-Requires **Go 1.27.3+** (see `go.mod`), with no cgo.
+从源码运行需要 **Go 1.27.3+**（以 `go.mod` 为准），不需要 cgo：
 
 ```sh
 git clone https://github.com/2fa0/snapover.git
@@ -180,30 +175,14 @@ go test ./...
 go run ./cmd/snapover
 ```
 
-Source builds cannot self-update, and system integrations such as Finder Services require a packaged app. Packaging and release instructions are in [docs/build.md](docs/build.md).
+源码直接运行不能自动更新；Finder「服务」等系统集成需要打包后的应用。打包与发布步骤见[构建与发布](docs/build.md)。
 
-## 🚧 Known limitations
+## 版权与致谢
 
-- **Remote desktop:** disable clipboard sharing for Windows RDP sessions. `rdpclip.exe` can overwrite content after Snapover receives it.
-- **Images:** transport uses PNG, which keeps transparency. Windows also publishes a 24-bit bitmap for applications that accept only that form, and those paste it flattened. See [image formats](docs/features.md#images) for the details.
-- **Not built in:** internet discovery/relaying and rich-text sync. For separate networks, connect both computers with Tailscale and enable it in Snapover.
+原生界面、打包与自动更新这几层来自 [MyGo](https://github.com/egoist/mygo)，感谢 egoist 与所有为它提交过改动的人。
 
-Current behaviour, limits and troubleshooting: [docs/features.md](docs/features.md).
-
-## 🔐 Privacy and security
-
-- Clipboard data, paired-device records and history stay on your computers: `~/Library/Application Support/Snapover` on macOS and `%AppData%\Snapover` on Windows.
-- No telemetry or automatic log uploads. Logs do not contain clipboard text, image bytes or private keys.
-- Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), rather than disclosing them in public.
-
-## 🙏 Thanks
-
-The native UI, packaging and auto-update plumbing come from [MyGo](https://github.com/egoist/mygo). Thanks to egoist and everyone who has contributed to it.
-
-## 📄 License
-
-Snapover is licensed under the [Apache License 2.0](LICENSE), copyright © 2026 2fa0. You may use, modify and distribute it, including commercially, provided you keep the copyright and license notices, ship the license text with every distribution, and follow its patent and trademark terms. Third-party components bundled with it keep their own licenses; see [THIRD_PARTY_NOTICES.txt](resources/THIRD_PARTY_NOTICES.txt) for the full list.
+Snapover 以 [Apache License 2.0](LICENSE) 授权，版权归作者所有（© 2026 2fa0）。可以自由使用、修改和分发，包括商业用途，条件是保留版权与许可声明、随分发附带许可证全文，并遵守其中的专利与商标条款。随包分发的第三方组件遵循各自许可证，完整清单见 [THIRD_PARTY_NOTICES.txt](resources/THIRD_PARTY_NOTICES.txt)。
 
 <p align="center">
-  Found a bug or have a workflow in mind? <a href="https://github.com/2fa0/snapover/issues">Open an issue</a> — feedback is welcome.
+  遇到 Bug 或有工作流改进的建议？欢迎 <a href="https://github.com/2fa0/snapover/issues">提交 Issue</a>。
 </p>
