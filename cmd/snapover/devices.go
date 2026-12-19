@@ -188,24 +188,26 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 	}
 	addrs := lan.IPv4()
 	settingCardDisclosure(c, a.tr("通过地址连接"), &a.showAddress, func() {
-		if (len(a.devices) == 0 || adding) && a.addressRoute == 0 {
-			for _, addr := range addrs {
-				if !addr.Virtual {
-					kv(c, a.tr("本机地址"), net.JoinHostPort(addr.IP.String(), portOf(a.listen)))
+		ui.Column(c).Gap(12).AlignSelf(ui.Stretch).Children(func() {
+			if (len(a.devices) == 0 || adding) && a.addressRoute == 0 {
+				for _, addr := range addrs {
+					if !addr.Virtual {
+						kv(c, a.tr("本机地址"), net.JoinHostPort(addr.IP.String(), portOf(a.listen)))
+					}
 				}
 			}
-		}
-		placeholder := a.tr("192.168.1.20，端口可省略")
-		if a.addressRoute == 1 {
-			placeholder = a.tr("100.x.y.z，端口可省略")
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
-			ui.Segmented(c, &a.addressRoute, a.tr("局域网"), "Tailscale").Label(a.tr("连接方式")).Shrink(0)
-			submit := ui.TextInput(c.Key("peer"), &a.peer).Label(a.tr("对端地址")).
-				Placeholder(placeholder).Grow(1).MinWidth(180).Submitted()
-			if ui.Button(c, a.tr("连接地址")).Shrink(0).Clicked() || submit {
-				a.connectAddress()
+			placeholder := a.tr("192.168.1.20，端口可省略")
+			if a.addressRoute == 1 {
+				placeholder = a.tr("100.x.y.z，端口可省略")
 			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
+				ui.Segmented(c, &a.addressRoute, a.tr("局域网"), "Tailscale").Label(a.tr("连接方式")).Shrink(0)
+				submit := ui.TextInput(c.Key("peer"), &a.peer).Label(a.tr("对端地址")).
+					Placeholder(placeholder).Grow(1).MinWidth(180).Submitted()
+				if ui.Button(c, a.tr("连接地址")).Shrink(0).Clicked() || submit {
+					a.connectAddress()
+				}
+			})
 		})
 	})
 	settingCardDisclosure(c, a.tr("广播网段与配对管理"), &a.showNetwork, func() {

@@ -710,3 +710,28 @@ func TestPairConfirmationFocus(t *testing.T) {
 		t.Fatal("keep code and cancel available while waiting for the peer")
 	}
 }
+
+func TestConnectByAddressLayoutSeparatesLocalAddressAndInput(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.page = pageDevices
+	tt := ui.NewTester(a.view, 960, 640)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	input, ok := tt.Find("对端地址")
+	if !ok {
+		t.Fatal("peer address input missing")
+	}
+	if input.W < 180 {
+		t.Fatalf("peer address input collapsed: %+v", input)
+	}
+	if local, ok := tt.Find("本机地址"); ok {
+		for _, label := range []string{"连接方式", "对端地址", "连接地址"} {
+			rowItem, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("%s missing", label)
+			}
+			if rowItem.Y < local.Y+local.H+8 {
+				t.Fatalf("%s overlaps or crowds local address: local=%+v %s=%+v", label, local, label, rowItem)
+			}
+		}
+	}
+}
