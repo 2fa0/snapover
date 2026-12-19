@@ -14,7 +14,7 @@ import (
 	"github.com/2fa0/snapover/internal/settings"
 )
 
-//go:embed page.html
+//go:embed page.html manifest.webmanifest icon-*.png
 var pageFile embed.FS
 
 const (
@@ -24,16 +24,41 @@ const (
 	maxSessionBody      = 1 << 10
 )
 
+// Cookies are shared across ports. A temporary scan must never replace
+// the phone's normal history session on the same computer.
+func (s *Service) cookieName() string {
+	if s.opts.Single != nil {
+		return "snapover_pickup"
+	}
+	return cookieName
+}
+
 func (s *Service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handlePage)
+	for _, name := range []string{"manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"} {
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+			if name == "manifest.webmanifest" {
+				w.Header().Set("Content-Type", "application/manifest+json")
+			}
+			http.ServeFileFS(w, r, pageFile, name)
+		})
+	}
 	mux.HandleFunc("POST /api/session", s.handleSession)
+	if s.opts.Single == nil {
+		mux.HandleFunc("POST /api/send/{kind}", s.auth(s.receiveUpload))
+		mux.HandleFunc("GET /api/offer/{id}", s.auth(s.download(s.serveOffer)))
+		mux.HandleFunc("POST /api/dismiss/{id}", s.auth(s.dismiss))
+		mux.HandleFunc("GET /api/events", s.auth(s.events))
+	}
+	mux.HandleFunc("GET /api/archive/{id}", s.auth(s.download(s.archiveFiles)))
 	mux.HandleFunc("GET /api/items", s.auth(s.handleItems))
 	mux.HandleFunc("GET /api/text/{id}", s.auth(s.handleText))
 	mux.HandleFunc("GET /api/thumb/{id}", s.auth(s.handleThumb))
-	mux.HandleFunc("GET /api/image/{id}", s.auth(s.handleImage))
+	mux.HandleFunc("GET /api/image/{id}", s.auth(s.download(s.handleImage)))
 	mux.HandleFunc("GET /api/files/{id}", s.auth(s.handleFiles))
-	mux.HandleFunc("GET /api/file/{id}/{index}", s.auth(s.handleFile))
+	mux.HandleFunc("GET /api/file/{id}/{index}", s.auth(s.download(s.handleFile)))
+	mux.HandleFunc("POST /api/cancel/{id}", s.auth(s.cancelDownload))
 	return s.lanOnly(s.secure(mux))
 }
 
@@ -58,7 +83,7 @@ func (s *Service) lanOnly(next http.Handler) http.Handler {
 func (s *Service) secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
-		header.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		header.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		header.Set("Referrer-Policy", "no-referrer")
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("Cache-Control", "no-store")
@@ -70,9 +95,13 @@ func (s *Service) secure(next http.Handler) http.Handler {
 func (s *Service) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ip := remoteIP(r)
-		cookie, err := r.Cookie(cookieName)
-		if err != nil || !s.checkSession(cookie.Value, ip, r.URL.Query().Get("poll") != "1") {
+		cookie, err := r.Cookie(s.cookieName())
+		if err != nil || !s.checkSession(cookie.Value, ip, r.URL.Path != "/api/events" && r.URL.Query().Get("poll") != "1") {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": errTokenInvalid.Error()})
+			return
+		}
+		if single := s.opts.Single; single != nil && r.Pattern != "GET /api/items" && r.Pattern != "POST /api/cancel/{id}" && r.PathValue("id") != single.ID {
+			http.NotFound(w, r)
 			return
 		}
 		next(w, r)
@@ -102,7 +131,7 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var previous string
-	if cookie, err := r.Cookie(cookieName); err == nil {
+	if cookie, err := r.Cookie(s.cookieName()); err == nil {
 		previous = cookie.Value
 	}
 	id, err := s.redeem(body.Token, remoteIP(r), previous)
@@ -115,7 +144,7 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     cookieName,
+		Name:     s.cookieName(),
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
@@ -128,11 +157,20 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleItems(w http.ResponseWriter, r *http.Request) {
+	if single := s.opts.Single; single != nil {
+		data := s.phoneState(r)
+		data["single"] = true
+		data["items"] = []Item{*single}
+		writeJSON(w, http.StatusOK, data)
+		return
+	}
 	items := s.source.Items(MaxItems)
 	if items == nil {
 		items = []Item{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	data := s.phoneState(r)
+	data["items"] = items
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (s *Service) handleText(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +193,7 @@ func (s *Service) handleThumb(w http.ResponseWriter, r *http.Request) {
 		writeSourceError(w, err)
 		return
 	}
-	writePNG(w, data, "")
+	writePNG(&downloadWriter{ResponseWriter: w, service: s, req: r}, data, "")
 }
 
 func (s *Service) handleImage(w http.ResponseWriter, r *http.Request) {
@@ -178,13 +216,14 @@ func (s *Service) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type entry struct {
-		Index int    `json:"index"`
-		Name  string `json:"name"`
-		Size  int64  `json:"size"`
+		Folder bool   `json:"folder,omitempty"`
+		Index  int    `json:"index"`
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
 	}
 	out := make([]entry, 0, len(files))
 	for _, file := range files {
-		out = append(out, entry{Index: file.Index, Name: file.Name, Size: file.Size})
+		out = append(out, entry{Folder: file.Folder, Index: file.Index, Name: file.Name, Size: file.Size})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": out})
 }
@@ -212,8 +251,12 @@ func (s *Service) handleFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "文件不存在"})
 		return
 	}
+	serveRegular(w, r, file, nil)
+}
+
+func serveRegular(w http.ResponseWriter, r *http.Request, file File, expected os.FileInfo) {
 	before, err := os.Lstat(file.Path)
-	if err != nil || !before.Mode().IsRegular() {
+	if err != nil || !before.Mode().IsRegular() || (expected != nil && (!os.SameFile(before, expected) || before.Size() != expected.Size() || !before.ModTime().Equal(expected.ModTime()))) {
 		writeSourceError(w, os.ErrNotExist)
 		return
 	}

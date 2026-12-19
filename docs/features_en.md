@@ -529,6 +529,18 @@ is busy, allow the active port shown in Settings through your firewall. Snapover
 checks the selected HTTPS device’s certificate fingerprint. A device that uses
 plain HTTP requires confirmation on every send. PINs require HTTPS.
 
+## Scan to get on phone
+
+Right-click an item in history or Quick Paste and choose **Scan to get on phone**.
+Scan once to view just that item. Copy full text, open HTTP or HTTPS links, save
+images, or download files. Select individual entries for a ZIP. The temporary
+page has no access to uploads or other history.
+
+Web Access can stay off. A separate listener runs for five minutes from opening
+the QR window. Closing the window, sharing another item, entering privacy mode
+or switching to standalone mode stops the listener and interrupts downloads.
+Use only on a trusted LAN because traffic uses plain HTTP.
+
 ## Web access from a phone
 
 Turn on **Settings → Phone & Sharing → Phone Access → Web Access**, press
@@ -536,8 +548,37 @@ Turn on **Settings → Phone & Sharing → Phone Access → Web Access**, press
 clipboard history: text can be copied, images saved, files downloaded. Nothing
 needs to be installed on the phone.
 
-The page is read-only. It never writes to the clipboard on this computer and
-never receives anything from the phone.
+After scanning, choose **Add to Home Screen** in the browser menu. Some browsers
+only create a shortcut over LAN HTTP. Keep web access running on the computer.
+History is unavailable offline. If the home screen app has a separate session,
+the session expires, or the computer address changes, scan a fresh code to open
+the page in the browser.
+
+- **History** updates automatically and shows the latest 50 items. Search titles
+  and previews or filter by type. Tap an image to view it, pinch to zoom and
+  swipe between images at the original zoom level.
+- **Download ZIP** supports selecting entries in **Show files** and bundles a folder or multiple files from one entry. It reads
+  the current contents, including hidden files and files added since copying.
+  The single-file size limit applies to the total, with up to 10,000 entries.
+  Symbolic links are rejected. If a folder falls outside the first 20 items of
+  a multi-selection preview, copy it separately.
+- **Send to phone** in Phone Access lets you select a file for the device
+  matching the number at the top of the phone page. Tap **Download** on the
+  phone. Each session holds one offer until dismissed, replaced or expired.
+- **Send** is disabled by default. Turn on **Allow text and files from phones**
+  on the computer to allow connected phones to send by default. Match the session
+  number shown at the top of the page to its row and clear **Can send** or
+  disconnect that session individually. Permissions last for that scan only. Text goes to history
+  before the clipboard write is attempted. Files, photos, videos and camera
+  captures are saved in sequence in the receive folder, with the usual size
+  limits and unique names. Camera availability depends on the browser.
+  Stopping web access resets this permission.
+- **Transfers** shows progress, speed, estimated time remaining and the last
+  30 results on this page. A failed history refresh preserves the upload queue.
+  The computer stops an upload after 30 seconds without incoming data.
+  Cancelling an upload clears pending uploads and
+  leaves saved files intact. Download progress reflects bytes sent by the
+  computer. Check the browser download manager for the final result.
 
 - Access stays on the physical IPv4 subnet this computer is on; virtual adapters
   and Tailscale addresses are refused. The listener uses plain HTTP on port

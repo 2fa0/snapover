@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,39 @@ import (
 
 	"github.com/2fa0/snapover/internal/lan"
 )
+
+func TestHomeScreenAssets(t *testing.T) {
+	s := testService(t, &fakeSource{})
+	const phone = "192.168.1.8"
+	page := get(s, "/", phone)
+	if !strings.Contains(page.Header().Get("Content-Security-Policy"), "manifest-src 'self'") ||
+		!strings.Contains(page.Body.String(), "href=\"/manifest.webmanifest\"") ||
+		!strings.Contains(page.Body.String(), "href=\"/icon-180.png\"") {
+		t.Fatal("missing home screen links or policy")
+	}
+	rec := get(s, "/manifest.webmanifest", phone)
+	var manifest struct {
+		StartURL string `json:"start_url"`
+		Display  string
+		Icons    []struct{ Src, Sizes string }
+	}
+	if rec.Header().Get("Content-Type") != "application/manifest+json" ||
+		json.Unmarshal(rec.Body.Bytes(), &manifest) != nil || manifest.StartURL != "/" ||
+		manifest.Display != "standalone" || len(manifest.Icons) != 2 {
+		t.Fatalf("invalid manifest: %s", rec.Body)
+	}
+	for _, size := range []int{180, 192, 512} {
+		path := fmt.Sprintf("/icon-%d.png", size)
+		icon := get(s, path, phone)
+		cfg, err := png.DecodeConfig(icon.Body)
+		if err != nil || cfg.Width != size || cfg.Height != size {
+			t.Fatalf("invalid icon %s: %v", path, err)
+		}
+	}
+	if get(s, "/manifest.webmanifest", "192.168.2.8").Code != http.StatusForbidden {
+		t.Fatal("manifest accessible outside LAN")
+	}
+}
 
 type fakeSource struct {
 	items []Item
@@ -102,7 +136,7 @@ func redeem(t *testing.T, service *Service, remote string) *http.Cookie {
 		t.Fatalf("redeem status = %d, want %d", rec.Code, http.StatusNoContent)
 	}
 	for _, cookie := range rec.Result().Cookies() {
-		if cookie.Name == cookieName {
+		if cookie.Name == service.cookieName() {
 			return cookie
 		}
 	}

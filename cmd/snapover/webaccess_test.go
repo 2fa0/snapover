@@ -117,6 +117,50 @@ func TestWebSourceMapsHistory(t *testing.T) {
 	}
 }
 
+func TestWebArchiveTracksRecordedDirectories(t *testing.T) {
+	a := interfaceTestApp(t)
+	source := webSource{a: a}
+	root := t.TempDir()
+	file, folder := filepath.Join(root, "demo.txt"), filepath.Join(root, "folder")
+	if err := os.WriteFile(file, []byte("demo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, paths := range [][]string{{folder}, {file, folder}} {
+		item, err := clip.FromFiles(paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := a.hist.ListChanged()
+		entry, err := a.hist.Add(history.DirLocal, "", item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-changed:
+		default:
+			t.Fatal("no history invalidation")
+		}
+		got, err := source.archivePaths(entry.ID)
+		if err != nil || len(got) != len(paths) {
+			t.Fatalf("archive paths: %v", err)
+		}
+		if len(paths) == 2 {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(file, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := source.archivePaths(entry.ID); err == nil {
+				t.Fatal("replacement directory shared")
+			}
+		}
+	}
+}
+
 func TestWebAccessEndToEnd(t *testing.T) {
 	a := interfaceTestApp(t)
 	item, err := clip.FromText("端到端文本")

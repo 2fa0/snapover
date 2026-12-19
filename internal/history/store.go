@@ -76,6 +76,7 @@ type Store struct {
 	mu           sync.Mutex
 	listMu       sync.RWMutex
 	listed       []Entry
+	listChanged  chan struct{}
 	openedMu     sync.Mutex
 	openedClosed bool
 	openedCopies map[string]stagedImage
@@ -298,12 +299,27 @@ func (s *Store) List() []Entry {
 	return out
 }
 
+// ListChanged closes on the next published history snapshot. Subscribers
+// share a channel and need no registration or cleanup when a page closes.
+func (s *Store) ListChanged() <-chan struct{} {
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
+	if s.listChanged == nil {
+		s.listChanged = make(chan struct{})
+	}
+	return s.listChanged
+}
+
 // Publish only metadata under a separate, short-lived lock. Readers never
 // queue behind file writes, fsync, checkpointing or directory cleanup.
 func (s *Store) publishLocked() {
 	entries := append([]Entry(nil), s.entries...)
 	s.listMu.Lock()
 	s.listed = entries
+	if s.listChanged != nil {
+		close(s.listChanged)
+		s.listChanged = nil
+	}
 	s.listMu.Unlock()
 }
 

@@ -117,7 +117,8 @@ Every shortcut can be changed in Settings. Quick paste on macOS requires **Syste
 - **Work across networks**: when the two computers are on different networks, connect both to Tailscale and enable it in Snapover for an encrypted peer-to-peer link. Discovery and connection still use physical subnets by default.
 - **Standalone mode**: use Snapover purely for local clipboard history and quick paste, with no listening port and no network announcements.
 - **LocalSend interop**: turn on **LocalSend Compatibility** under **Settings → Phone & Sharing → LocalSend** to pick a nearby LocalSend device on the **Send File** page; received files go to the receiving folder.
-- **Web access from a phone**: turn on **Web Access** under **Settings → Phone & Sharing → Phone Access** and scan the QR code. Android and iPhone browsers can copy text from history, save images and download files without installing anything. Web access uses plain HTTP. Enable it only on trusted networks.
+- **Scan to get on phone**: right-click an item in history or Quick Paste and choose **Scan to get on phone**. Only that item is shared. Web Access can stay off. The share ends after five minutes or when the QR window closes. Use only on a trusted LAN.
+- **Web access from a phone**: turn on **Web Access** under **Settings → Phone & Sharing → Phone Access** and scan the QR code. Search recent previews, view images and download files or folder ZIPs on Android and iPhone. Send a file to a selected phone, or allow phones to send text, photos and files back. Web access uses plain HTTP. Enable it only on trusted networks.
 - **Other preferences**: custom shortcuts, English and Chinese interfaces, launch at login and automatic updates; on Windows, transfers can keep the machine awake.
 
 Limits at a glance:

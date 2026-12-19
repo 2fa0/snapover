@@ -387,31 +387,35 @@ func (a *app) resolveLocalSendIncoming(decision localsend.IncomingDecision) {
 }
 
 func (a *app) receiveLocalSendText(ctx context.Context, ev localsend.TransferEvent) error {
+	return a.receiveRemoteText(ctx, "LocalSend", ev.SenderName, ev.Text, ev.CopyText, func() bool { return a.lsEnabled })
+}
+
+func (a *app) receiveRemoteText(ctx context.Context, source, sender, text string, copyText bool, enabled func() bool) error {
 	var allowed bool
 	var sequence uint64
 	var sequenceErr error
 	mygo.RunOnMain(func() {
-		allowed = a.lsEnabled && !a.privacyMode && !a.quitting
-		if allowed && ev.CopyText && a.board != nil {
+		allowed = enabled() && !a.privacyMode && !a.quitting
+		if allowed && copyText && a.board != nil {
 			sequence, sequenceErr = a.board.Sequence()
 		}
 	})
 	if !allowed || ctx.Err() != nil {
-		return errors.New("当前不接收 LocalSend 文本")
+		return errors.New("当前不接收远程文本")
 	}
-	item, err := clip.FromTextWithLimit(ev.Text, a.engine.TextLimit())
+	item, err := clip.FromTextWithLimit(text, a.engine.TextLimit())
 	if err != nil {
 		return err
 	}
-	item.SourceApp = "LocalSend"
-	if _, err := a.hist.Add(history.DirRemote, ev.SenderName, item); err != nil {
+	item.SourceApp = source
+	if _, err := a.hist.Add(history.DirRemote, sender, item); err != nil {
 		return fmt.Errorf("存入历史失败：%w", err)
 	}
 
-	if ev.CopyText {
+	if copyText {
 		err = errors.New("已存入历史，未写入剪贴板")
 		mygo.RunOnMain(func() {
-			if !a.lsEnabled || a.privacyMode || a.quitting || ctx.Err() != nil {
+			if !enabled() || a.privacyMode || a.quitting || ctx.Err() != nil {
 				return
 			}
 			if sequenceErr != nil || a.board == nil {
@@ -441,7 +445,7 @@ func (a *app) receiveLocalSendText(ctx context.Context, ev localsend.TransferEve
 			err = nil
 		})
 	}
-	if sequenceErr != nil && ev.CopyText {
+	if sequenceErr != nil && copyText {
 		err = fmt.Errorf("已存入历史，复制失败：%w", sequenceErr)
 	}
 	a.update(a.refreshEntries)

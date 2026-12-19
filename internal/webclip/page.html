@@ -6,6 +6,12 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
 <title>Snapover</title>
 <style>
 :root {
@@ -125,7 +131,7 @@ dialog {
   width: min(92vw, 420px);
 }
 dialog::backdrop { background: rgba(0, 0, 0, .45); }
-dialog textarea {
+textarea, input[type=search] {
   width: 100%;
   margin: 10px 0;
   padding: 10px;
@@ -137,19 +143,58 @@ dialog textarea {
   font-size: 14px;
   resize: vertical;
 }
+.files input { width: 20px; height: 20px; flex-shrink: 0; }
+.text.expanded { display:block; max-height:60vh; overflow:auto; user-select:text; }
+.row a:not(.primary) { color:inherit; }
 dialog .row { justify-content: flex-end; }
+body { max-width: 720px; margin: auto; padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line); padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); z-index: 2; }
+nav button, #filters button { flex: 1; min-height: 42px; color: var(--muted); padding: 8px; }
+button[aria-pressed=true] { background: var(--badge); color: var(--text); font-weight: 600; }
+nav button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
+#filters { display:flex; margin-bottom: 12px; }
+#tools, #offer { margin: 0 16px 12px; }
+input[type=search], textarea { background: var(--card); font-size: 16px; margin: 0 0 8px; }
+progress { width:100%; accent-color:var(--accent); }
+#viewer { width: 100vw; max-width:100%; max-height:100%; height:100%; border:0; border-radius:0; padding:0; background:#111; color:white; }
+#viewer[open] { display:flex; flex-direction:column; }
+#viewer .row { padding: calc(10px + env(safe-area-inset-top)) 12px 10px; justify-content:space-between; }
+#viewer button { color: white; font-size:18px; min-height:44px; }
+#stage { flex:1; min-height:0; overflow:hidden; touch-action:none; }
+#stage img { width:100%; height:100%; object-fit:contain; }
+#jobs .card { overflow-wrap:anywhere; }
+#jobs .row { justify-content:space-between; }
+#send button { min-height:44px; }
 [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header id="bar">
-  <span class="brand">Snapover</span>
+  <span class="brand">Snapover</span><span class="hint" id="phone"></span>
   <span class="spacer"></span>
   <button class="ghost" id="refresh" type="button"></button>
 </header>
 <div class="banner" id="banner" hidden></div>
-<main id="list" aria-live="polite"></main>
-<p class="empty" id="empty" hidden></p>
+<aside class="card" id="offer" hidden></aside>
+<section id="history">
+  <div id="tools" hidden><input type="search" id="query"><div id="filters"></div></div>
+  <main id="list" aria-live="polite"></main>
+  <p class="empty" id="empty" hidden></p>
+</section>
+<main id="send" hidden>
+  <p class="empty" id="locked"></p>
+  <div class="card" id="composer" hidden>
+    <textarea rows="6" id="message"></textarea>
+    <button class="primary" id="sendText"></button>
+    <div class="row" id="pickers"></div>
+  </div>
+</main>
+<main id="jobs" hidden><p class="empty" id="noJobs"></p></main>
+<nav id="tabs" hidden></nav>
+<dialog id="viewer">
+  <div class="row"><button id="prev">‹</button><span id="position"></span><button id="next">›</button><button id="closeViewer">×</button></div>
+  <div id="stage"><img id="full" alt=""></div>
+</dialog>
 <dialog id="fallback">
   <form method="dialog">
     <p class="hint" id="fallbackHint"></p>
@@ -176,7 +221,7 @@ dialog .row { justify-content: flex-end; }
     image: "Image",
     file: "File",
     folderLabel: "Folder",
-    folderHint: "Folder cannot be downloaded",
+    zip: "Download ZIP",
     gone: "No longer available",
     expired: "This link expired. Open the QR code in Snapover again.",
     suspended: "Snapover is not sharing right now.",
@@ -196,7 +241,7 @@ dialog .row { justify-content: flex-end; }
     image: "图片",
     file: "文件",
     folderLabel: "文件夹",
-    folderHint: "文件夹不能直接下载",
+    zip: "下载 ZIP",
     gone: "内容已不可用",
     expired: "链接已失效，请在 Snapover 设置里重新打开二维码。",
     suspended: "Snapover 暂时不可用。",
@@ -213,6 +258,8 @@ dialog .row { justify-content: flex-end; }
   var fallbackText = document.getElementById("fallbackText");
   var fallbackHint = document.getElementById("fallbackHint");
   var timer = 0;
+  var events = null;
+  var pending = false;
   var signature = null;
   var loading = false;
   var stopped = false;
@@ -233,6 +280,7 @@ dialog .row { justify-content: flex-end; }
 
   function stop() {
     stopped = true;
+    if (events) events.close();
     if (timer) {
       clearInterval(timer);
       timer = 0;
@@ -360,7 +408,8 @@ dialog .row { justify-content: flex-end; }
   function textCard(item) {
     var card = el("article", "card");
     card.appendChild(head(item, T.text));
-    card.appendChild(el("p", "text", item.title || ""));
+    const content = el("p", "text", item.title || "");
+    card.appendChild(content);
     var row = el("div", "row");
     var copy = el("button", "primary", T.copy);
     copy.type = "button";
@@ -368,6 +417,36 @@ dialog .row { justify-content: flex-end; }
       copyText(item.id, copy);
     });
     row.appendChild(copy);
+    function addLink(text) {
+      const value = text.trim();
+      if (!/^https?:\/\/[^\s]+$/i.test(value)) return;
+      try {
+        const target = new URL(value);
+        if (target.username || target.password) return;
+        const link = el("a", "", EN ? "Open link" : "打开链接");
+        link.href = target.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        row.appendChild(link);
+      } catch (_) {}
+    }
+    if (!item.truncated && !single) addLink(item.title || "");
+    const more = button(row, EN ? "Full text" : "展开全文", async () => {
+      more.disabled = true;
+      try {
+        const res = await fetch("/api/text/" + encodeURIComponent(item.id), {cache:"no-store"});
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        content.textContent = data.text;
+        content.classList.add("expanded");
+        if (single || item.truncated) addLink(data.text);
+        more.remove();
+      } catch (_) {
+        more.disabled = false;
+        showBanner(T.gone);
+      }
+    });
+    if (single) more.click();
     card.appendChild(row);
     return card;
   }
@@ -377,10 +456,11 @@ dialog .row { justify-content: flex-end; }
     card.appendChild(head(item, T.image));
     var link = el("a", "media");
     link.href = "/api/image/" + encodeURIComponent(item.id);
+    link.onclick = function (event) { event.preventDefault(); preview(item.id); };
     link.target = "_blank";
     link.rel = "noopener";
     var img = el("img");
-    img.src = "/api/thumb/" + encodeURIComponent(item.id) + "?poll=1";
+    img.src = (single ? "/api/image/" : "/api/thumb/") + encodeURIComponent(item.id) + "?poll=1";
     img.alt = item.title || T.image;
     img.loading = "lazy";
     img.decoding = "async";
@@ -393,6 +473,7 @@ dialog .row { justify-content: flex-end; }
     var save = el("a", "primary", T.save);
     save.href = "/api/image/" + encodeURIComponent(item.id) + "?download=1";
     save.setAttribute("download", "image.png");
+    trackDownload(save, "image.png");
     row.appendChild(save);
     card.appendChild(row);
     return card;
@@ -402,6 +483,7 @@ dialog .row { justify-content: flex-end; }
     var link = el("a", null, name);
     link.href = "/api/file/" + encodeURIComponent(item.id) + "/" + index;
     link.setAttribute("download", name);
+    trackDownload(link, name === T.download ? item.title : name);
     return link;
   }
 
@@ -409,21 +491,34 @@ dialog .row { justify-content: flex-end; }
     var card = el("article", "card");
     card.appendChild(head(item, item.folder ? T.folderLabel : T.file));
     var title = item.title || "";
-    if (item.folder) {
-      card.appendChild(el("p", "text", title));
-      card.appendChild(el("p", "hint", T.folderHint));
-      return card;
-    }
-    if (item.count > 1) {
+    if (item.folder || item.count > 1) {
       card.appendChild(el("p", "text", title));
       var row = el("div", "row");
-      var show = el("button", "primary", T.files);
+      var zip = el("a", "primary", T.zip);
+      zip.href = "/api/archive/" + encodeURIComponent(item.id);
+      zip.download = "Snapover.zip";
+      trackDownload(zip, title + " · ZIP");
+      row.appendChild(zip);
+      if (item.folder) {
+        card.appendChild(row);
+        return card;
+      }
+      var show = el("button", "ghost", T.files);
       show.type = "button";
       var listNode = el("ul", "files");
       listNode.hidden = true;
+      const allURL = zip.href;
+      function selection() {
+        const picked = Array.from(listNode.querySelectorAll("input:checked"), box => box.value);
+        zip.href = allURL + (picked.length ? "?pick=" + picked.join(",") : "");
+        zip.textContent = picked.length ? (EN ? "Selected ZIP" : "打包所选") + " (" + picked.length + ")" : T.zip;
+      }
+      listNode.onchange = selection;
       show.addEventListener("click", function () {
         if (!listNode.hidden) {
           listNode.hidden = true;
+          listNode.replaceChildren();
+          selection();
           show.textContent = T.files;
           return;
         }
@@ -439,12 +534,17 @@ dialog .row { justify-content: flex-end; }
             listNode.replaceChildren();
             (data.files || []).forEach(function (file) {
               var line = el("li");
-              line.appendChild(fileLink(item, file.index, file.name));
+              const box = el("input");
+              box.type = "checkbox";
+              box.value = file.index;
+              box.setAttribute("aria-label", file.name);
+              line.appendChild(box);
+              line.appendChild(file.folder ? el("div", "text", file.name + "/") : fileLink(item, file.index, file.name));
               line.appendChild(el("span", null, sizeLabel(file.size)));
               listNode.appendChild(line);
             });
             listNode.hidden = false;
-            show.textContent = T.download;
+            show.textContent = EN ? "Hide files" : "收起";
             show.disabled = false;
           })
           .catch(function () {
@@ -455,10 +555,12 @@ dialog .row { justify-content: flex-end; }
       row.appendChild(show);
       card.appendChild(row);
       card.appendChild(listNode);
+      if (single) show.click();
       return card;
     }
     card.appendChild(el("p", "text", title));
     var row = el("div", "row");
+    if (item.size) row.appendChild(el("span", "hint", sizeLabel(item.size)));
     var link = fileLink(item, 0, T.download);
     link.className = "primary";
     row.appendChild(link);
@@ -480,6 +582,12 @@ dialog .row { justify-content: flex-end; }
   }
 
   function render(items) {
+    recent = items;
+    var q = query.value.trim().toLowerCase();
+    items = items.filter(function(item) {
+      return (!kind || item.kind === kind) && (!q || (item.title || "").toLowerCase().includes(q));
+    });
+    empty.textContent = q || kind ? (EN ? "No matches" : "没有匹配的记录") : T.empty;
     var next = items.map(function (item) {
       return item.id + ":" + item.at;
     }).join("|");
@@ -497,7 +605,17 @@ dialog .row { justify-content: flex-end; }
     empty.hidden = items.length > 0;
   }
 
-  function clearHistory() {
+  function clearHistory(revoked) {
+    recent = [];
+    viewer.close();
+    updatePhone({});
+    if (revoked) {
+      jobs.replaceChildren(noJobs);
+      noJobs.hidden = false;
+      activeDownload = null;
+      queue.length = 0;
+      if (upload) upload.abort();
+    }
     list.replaceChildren();
     signature = null;
     fallbackText.value = "";
@@ -513,7 +631,7 @@ dialog .row { justify-content: flex-end; }
     return fetch(poll ? "/api/items?poll=1" : "/api/items", { cache: "no-store" })
       .then(function (res) {
         if (res.status === 401 || res.status === 403) {
-          clearHistory();
+          clearHistory(true);
         }
         if (res.status === 401) {
           stop();
@@ -534,23 +652,37 @@ dialog .row { justify-content: flex-end; }
           return;
         }
         clearBanner();
+        single = !!data.single;
+        tabs.hidden = byId("tools").hidden = single;
+        if (!single && !events && window.EventSource && document.visibilityState === "visible") {
+          events = new EventSource("/api/events?poll=1");
+          events.onmessage = function () {
+            if (loading) pending = true;
+            else load(true);
+          };
+          events.onerror = function () { load(true); };
+        }
+        updatePhone(data);
         render(data.items || []);
       })
       .catch(function () {
-        clearHistory();
+        clearHistory(false);
         showBanner(T.offline);
-      }).finally(function () { loading = false; });
+      }).finally(function () {
+        loading = false;
+        if (pending) { pending = false; load(true); }
+      });
   }
 
   function schedule() {
     if (timer) {
       clearInterval(timer);
     }
+    var tick = 0;
     timer = setInterval(function () {
-      if (document.visibilityState === "visible") {
-        load(true);
-      }
-    }, 5000);
+      if (document.visibilityState === "visible" &&
+          (activeDownload || ++tick % (single ? 8 : events && events.readyState === 1 ? 30 : 3) === 0)) load(true);
+    }, 500);
   }
 
   refresh.addEventListener("click", function () {
@@ -558,6 +690,10 @@ dialog .row { justify-content: flex-end; }
   });
 
   document.addEventListener("visibilitychange", function () {
+    if (document.hidden && events) {
+      events.close();
+      events = null;
+    }
     if (document.visibilityState === "visible") {
       load();
     }
@@ -566,6 +702,254 @@ dialog .row { justify-content: flex-end; }
   window.addEventListener("scroll", function () {
     bar.classList.toggle("stuck", window.scrollY > 0);
   }, { passive: true });
+
+  const byId = id => document.getElementById(id);
+  const query = byId("query"), viewer = byId("viewer"), stage = byId("stage"), full = byId("full");
+  const jobs = byId("jobs"), noJobs = byId("noJobs"), offer = byId("offer"), message = byId("message");
+  const cancelLabel = EN ? "Cancel" : "取消";
+  const states = {
+    preparing: EN ? "Preparing" : "准备中",
+    sent: EN ? "Sent by computer" : "电脑已发送",
+    failed: EN ? "Transfer failed" : "传输失败",
+    cancelled: EN ? "Cancelled" : "已取消"
+  };
+  let single = false, recent = [], kind = "", activeDownload = null, upload = null, queue = [];
+  const panels = ["history", "send", "jobs"];
+  const tabs = byId("tabs");
+  function select(panel) {
+    if (single) {
+      jobs.hidden = false;
+      return;
+    }
+    panels.forEach((name, index) => {
+      byId(name).hidden = name !== panel;
+      tabs.children[index].setAttribute("aria-pressed", name === panel);
+    });
+    window.scrollTo(0, 0);
+  }
+  function button(parent, label, action) {
+    const node = el("button", "", label);
+    node.onclick = action;
+    parent.appendChild(node);
+    return node;
+  }
+  (EN ? ["History", "Send", "Transfers"] : ["历史", "发送", "传输"]).forEach((label, index) => {
+    button(tabs, label, () => select(panels[index]));
+  });
+  select("history");
+  query.placeholder = EN ? "Search recent previews" : "搜索最近记录的标题和预览";
+  query.oninput = () => render(recent);
+  const filters = byId("filters");
+  [EN ? "All" : "全部", T.text, T.image, T.file].forEach((label, index) => {
+    const choice = button(filters, label, () => {
+      kind = ["", "text", "image", "files"][index];
+      for (const child of filters.children) child.setAttribute("aria-pressed", child === choice);
+      render(recent);
+    });
+    choice.setAttribute("aria-pressed", index === 0);
+  });
+
+  let gallery = [], current = 0, zoom = 1, x = 0, y = 0, gesture;
+  function transform() {
+    const bound = (n, size) => Math.max(-size, Math.min(size, n));
+    x = bound(x, stage.clientWidth * (zoom - 1) / 2);
+    y = bound(y, stage.clientHeight * (zoom - 1) / 2);
+    full.style.transform = "translate(" + x + "px," + y + "px) scale(" + zoom + ")";
+  }
+  function step(offset) {
+    current = (current + offset + gallery.length) % gallery.length;
+    zoom = 1;
+    x = y = 0;
+    transform();
+    full.src = "/api/image/" + encodeURIComponent(gallery[current]);
+    byId("position").textContent = (current + 1) + " / " + gallery.length;
+  }
+  function preview(id) {
+    gallery = recent.filter(item => item.kind === "image").map(item => item.id);
+    current = gallery.indexOf(id);
+    viewer.showModal();
+    step(0);
+  }
+  byId("closeViewer").onclick = () => viewer.close();
+  byId("prev").onclick = () => step(-1);
+  byId("next").onclick = () => step(1);
+  byId("closeViewer").ariaLabel = T.close;
+  byId("prev").ariaLabel = EN ? "Previous" : "上一张";
+  byId("next").ariaLabel = EN ? "Next" : "下一张";
+  viewer.onclose = () => { full.removeAttribute("src"); gallery = []; };
+  full.onerror = () => { byId("position").textContent = T.gone; };
+  const distance = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  stage.ontouchstart = e => {
+    const t = e.touches;
+    gesture = { x, y, zoom, a: t[0].clientX, b: t[0].clientY, span: t.length > 1 ? distance(t) : 0 };
+  };
+  stage.ontouchmove = e => {
+    const t = e.touches;
+    if (!gesture) return;
+    if (t.length > 1 && gesture.span) {
+      zoom = Math.min(5, Math.max(1, gesture.zoom * distance(t) / gesture.span));
+    } else if (!gesture.span) {
+      x = gesture.x + t[0].clientX - gesture.a;
+      y = gesture.y + t[0].clientY - gesture.b;
+    }
+    transform();
+  };
+  stage.ontouchend = e => {
+    if (gesture && !gesture.span && zoom === 1) {
+      const dx = e.changedTouches[0].clientX - gesture.a;
+      if (Math.abs(dx) > Math.max(55, Math.abs(e.changedTouches[0].clientY - gesture.b))) step(dx < 0 ? 1 : -1);
+    }
+    gesture = null;
+  };
+
+  noJobs.textContent = EN ? "No transfers yet" : "暂无传输";
+  function job(name, cancel) {
+    noJobs.hidden = true;
+    const node = el("article", "card"), row = el("div", "row"), meter = el("progress"), status = el("span", "hint");
+    const stop = button(row, cancelLabel, cancel);
+    row.prepend(status);
+    node.append(el("div", "text", name), meter, row);
+    jobs.prepend(node);
+    const start = performance.now();
+    return {
+      update(done, total) {
+        if (total) { meter.max = total; meter.value = done; }
+        const seconds = (performance.now() - start) / 1000;
+        const speed = done / seconds;
+        status.textContent = total ? (sizeLabel(done) || "0 B") + " / " + sizeLabel(total) : states.preparing;
+        if (speed && seconds > 0.5 && total > done) {
+          status.textContent += " · " + sizeLabel(speed) + "/s · " + Math.ceil((total - done) / speed) + "s";
+        }
+      },
+      finish(label) {
+        status.textContent = label;
+        meter.remove();
+        stop.remove();
+        node.classList.add("finished");
+        const old = jobs.querySelectorAll(".finished");
+        if (old.length > 30) old[old.length - 1].remove();
+      }
+    };
+  }
+  function post(path) {
+    return fetch(path, {method:"POST", headers:{"X-Snapover":"1"}})
+      .then(res => { if (!res.ok) throw Error(); return load(); })
+      .catch(() => showBanner(T.offline));
+  }
+  function trackDownload(link, name) {
+    link.onclick = e => {
+      if (activeDownload) {
+        e.preventDefault();
+        select("jobs");
+        return;
+      }
+      const id = Date.now().toString(36);
+      const url = new URL(link.href);
+      url.searchParams.set("transfer", id);
+      link.href = url.href;
+      const task = job("↓ " + name, () => post("/api/cancel/" + id));
+      task.update(0, 0);
+      activeDownload = {id, task, at: Date.now()};
+      setTimeout(() => { select("jobs"); load(true); }, 0);
+    };
+  }
+  function updatePhone(data) {
+    byId("phone").textContent = !single && data.phone ? "#" + data.phone : "";
+    byId("locked").hidden = !!data.receive;
+    byId("composer").hidden = !data.receive;
+    const file = data.offer;
+    offer.hidden = !file;
+    if (!file) {
+      offer.replaceChildren();
+      offer.dataset.id = "";
+    } else if (offer.dataset.id !== file.id) {
+      offer.dataset.id = file.id;
+      const row = el("div", "row");
+      const link = el("a", "primary", T.download);
+      link.href = "/api/offer/" + file.id;
+      link.download = file.name;
+      trackDownload(link, file.name);
+      row.append(link);
+      button(row, EN ? "Dismiss" : "移除", () => post("/api/dismiss/" + file.id));
+      offer.replaceChildren(el("span", "hint", EN ? "From computer" : "电脑发来的文件"),
+        el("div", "text", file.name + " · " + sizeLabel(file.size)), row);
+    }
+    const d = data.download, active = activeDownload;
+    if (!active || !data.items) return;
+    if (d && d.id === active.id) {
+      if (d.state === "sending") active.task.update(d.sent, d.total);
+      if (states[d.state] && d.state !== "preparing") {
+        active.task.finish(states[d.state]);
+        activeDownload = null;
+      }
+    } else if (Date.now() - active.at > 12000) {
+      active.task.finish(EN ? "Check browser downloads" : "请查看浏览器下载记录");
+      activeDownload = null;
+    }
+  }
+
+  byId("locked").textContent = EN ? "Enable “Allow text and files from phones” on the computer." : "请在电脑「手机访问」中开启「允许手机发送文字和文件」。";
+  message.placeholder = EN ? "Paste or enter text" : "粘贴或输入文字";
+  byId("sendText").textContent = EN ? "Send to clipboard" : "发送到电脑剪贴板";
+  byId("sendText").onclick = () => {
+    if (message.value.trim()) enqueue([message.value]);
+    else message.focus();
+  };
+  function picker(label, accept, camera) {
+    const input = el("input");
+    input.type = "file";
+    input.hidden = true;
+    input.multiple = !camera;
+    input.accept = accept;
+    if (camera) input.setAttribute("capture", "environment");
+    input.onchange = () => {
+      if (input.files.length) enqueue(Array.from(input.files));
+      input.value = "";
+    };
+    byId("pickers").append(input);
+    button(byId("pickers"), label, () => input.click());
+  }
+  picker(EN ? "Files" : "文件", "", false);
+  picker(EN ? "Photos & videos" : "照片和视频", "image/*,video/*", false);
+  picker(EN ? "Camera" : "拍照", "image/*", true);
+  function enqueue(bodies) {
+    queue.push(...bodies);
+    select("jobs");
+    nextUpload();
+  }
+  function nextUpload() {
+    if (upload || !queue.length) return;
+    const body = queue.shift(), text = typeof body === "string";
+    const xhr = upload = new XMLHttpRequest();
+    const remaining = queue.length ? " (+" + queue.length + ")" : "";
+    const task = job("↑ " + (text ? T.text : body.name) + remaining, () => {
+      queue.length = 0;
+      xhr.abort();
+    });
+    xhr.open("POST", "/api/send/" + (text ? "text" : "file"));
+    xhr.setRequestHeader("X-Snapover", "1");
+    if (!text) xhr.setRequestHeader("X-Filename", encodeURIComponent(body.name));
+    xhr.upload.onprogress = e => task.update(e.loaded, e.total);
+    xhr.onload = () => {
+      let label = states.failed;
+      if (xhr.status === 204) {
+        label = text ? (EN ? "Copied on computer" : "已写入电脑剪贴板") : (EN ? "Saved on computer" : "已保存到电脑");
+        if (text && message.value === body) message.value = "";
+      } else if (xhr.status === 413) {
+        label = EN ? "Over size limit" : "超过大小上限";
+      } else if (xhr.status === 409) {
+        label = EN ? "Clipboard write failed. Check history." : "未写入剪贴板，请检查电脑历史";
+      } else if (xhr.status === 401 || xhr.status === 403) {
+        queue.length = 0;
+        label = xhr.status === 401 ? T.expired : byId("locked").textContent;
+      }
+      task.finish(label);
+    };
+    xhr.onerror = () => { queue.length = 0; task.finish(T.offline); };
+    xhr.onabort = () => task.finish(states.cancelled);
+    xhr.onloadend = () => { upload = null; nextUpload(); load(true); };
+    xhr.send(body);
+  }
 
   var token = new URLSearchParams(window.location.hash.slice(1)).get("t");
   if (token) {

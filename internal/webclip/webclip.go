@@ -1,6 +1,5 @@
 // Package webclip serves the clipboard history to a phone browser on the
-// physical LAN. It is read-only: the page copies text, saves images and
-// downloads files, and never writes to the clipboard.
+// physical LAN. Receiving text and files requires an explicit opt-in.
 package webclip
 
 import (
@@ -49,23 +48,25 @@ var (
 
 // Item is one history entry as the page shows it.
 type Item struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Title  string `json:"title"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-	Count  int    `json:"count,omitempty"`
-	Folder bool   `json:"folder,omitempty"`
-	At     int64  `json:"at"`
+	Truncated bool   `json:"truncated,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	Folder    bool   `json:"folder,omitempty"`
+	At        int64  `json:"at"`
 }
 
 // File is one downloadable path behind a file entry.
 type File struct {
-	Index int
-	Name  string
-	Size  int64
-	Path  string
+	Folder bool
+	Index  int
+	Name   string
+	Size   int64
+	Path   string
 }
 
 // Source supplies what the page may show. The history store only keeps items
@@ -87,8 +88,16 @@ type Source interface {
 
 // Options wires a Service.
 type Options struct {
-	Source Source
-	Log    *slog.Logger
+	// Single limits a temporary listener to one read-only history entry.
+	Single       *Item
+	ListChanged  func() <-chan struct{}
+	ReceiveDir   func() string
+	FileLimit    func() int64
+	TextLimit    func() int
+	ReceiveText  func(context.Context, string, func() bool) error
+	ArchivePaths func(string) ([]string, error)
+	Source       Source
+	Log          *slog.Logger
 	// Lang returns the app's current Language for the page text.
 	Lang func() string
 	// OnSessions reports the number of pages holding a session.
@@ -100,6 +109,11 @@ type token struct {
 }
 
 type session struct {
+	uploads  map[context.Context]context.CancelFunc
+	readOnly bool
+	number   uint64
+	offer    *Offer
+	download *progress
 	ip       net.IP
 	lastSeen time.Time
 	expires  time.Time
@@ -112,6 +126,13 @@ type failures struct {
 
 // Service is the LAN HTTP server behind the settings switch.
 type Service struct {
+	opts       Options
+	number     uint64
+	changed    chan struct{}
+	watchers   chan struct{}
+	receive    bool
+	busy       chan struct{}
+	archive    chan struct{}
 	source     Source
 	log        *slog.Logger
 	lang       func() string
@@ -133,6 +154,10 @@ type Service struct {
 // New creates a stopped service.
 func New(opts Options) *Service {
 	return &Service{
+		opts:       opts,
+		watchers:   make(chan struct{}, 2*maxSessions),
+		busy:       make(chan struct{}, 2),
+		archive:    make(chan struct{}, 1),
 		source:     opts.Source,
 		log:        opts.Log,
 		lang:       opts.Lang,
@@ -164,12 +189,15 @@ func (s *Service) Start(parent context.Context) error {
 	)
 	for offset := 0; offset <= maxPortFallback; offset++ {
 		candidate := DefaultPort + offset
+		if s.opts.Single != nil {
+			candidate = 0
+		}
 		if candidate > 65535 {
 			break
 		}
 		listener, err = net.Listen("tcp4", fmt.Sprintf(":%d", candidate))
 		if err == nil {
-			port = candidate
+			port = listener.Addr().(*net.TCPAddr).Port
 			break
 		}
 	}
@@ -217,10 +245,13 @@ func (s *Service) stop(expected *http.Server) {
 		return
 	}
 	s.running = false
+	s.receive = false
 	srv := s.server
 	hadSessions := len(s.sessions) > 0
 	s.tokens = make(map[string]token)
-	s.sessions = make(map[string]*session)
+	for id := range s.sessions {
+		s.dropSessionLocked(id)
+	}
 	s.failures = make(map[string]*failures)
 	if s.stopWatch != nil {
 		s.stopWatch()
@@ -295,8 +326,11 @@ func (s *Service) Sessions() int {
 func (s *Service) RevokeAll() {
 	s.mu.Lock()
 	clear(s.tokens)
+	s.notifyLocked()
 	had := len(s.sessions) > 0
-	s.sessions = make(map[string]*session)
+	for id := range s.sessions {
+		s.dropSessionLocked(id)
+	}
 	s.mu.Unlock()
 	if had && s.onSessions != nil {
 		s.onSessions(0)
@@ -360,6 +394,16 @@ func (s *Service) physical(remote, local net.IP) bool {
 	return false
 }
 
+func (s *Service) dropSessionLocked(id string) {
+	if sess := s.sessions[id]; sess != nil {
+		sess.cancelUploads()
+		if sess.download != nil && sess.download.cancel != nil {
+			sess.download.cancel()
+		}
+		delete(s.sessions, id)
+	}
+}
+
 // pruneLocked drops expired tokens, sessions and failure counters.
 func (s *Service) pruneLocked(now time.Time) {
 	for key, entry := range s.tokens {
@@ -369,7 +413,7 @@ func (s *Service) pruneLocked(now time.Time) {
 	}
 	for key, entry := range s.sessions {
 		if now.Sub(entry.lastSeen) >= idleTimeout || !now.Before(entry.expires) {
-			delete(s.sessions, key)
+			s.dropSessionLocked(key)
 		}
 	}
 	for key, entry := range s.failures {
@@ -403,7 +447,7 @@ func (s *Service) redeem(code string, ip net.IP, previous string) (string, error
 	}
 	delete(s.tokens, code)
 	if old := s.sessions[previous]; old != nil && old.ip.Equal(ip) {
-		delete(s.sessions, previous)
+		s.dropSessionLocked(previous)
 	}
 	if len(s.sessions) >= maxSessions {
 		var oldest string
@@ -413,13 +457,14 @@ func (s *Service) redeem(code string, ip net.IP, previous string) (string, error
 				oldest, oldestAt = key, session.lastSeen
 			}
 		}
-		delete(s.sessions, oldest)
+		s.dropSessionLocked(oldest)
 	}
 	id, err := randomID()
 	if err != nil {
 		return "", err
 	}
-	s.sessions[id] = &session{ip: ip, lastSeen: now, expires: now.Add(lifetime)}
+	s.number++
+	s.sessions[id] = &session{number: s.number, ip: ip, lastSeen: now, expires: now.Add(lifetime)}
 	return id, nil
 }
 
@@ -434,7 +479,7 @@ func (s *Service) checkSession(id string, ip net.IP, active bool) bool {
 		return false
 	}
 	if now.Sub(entry.lastSeen) >= idleTimeout || !now.Before(entry.expires) {
-		delete(s.sessions, id)
+		s.dropSessionLocked(id)
 		return false
 	}
 	if active {

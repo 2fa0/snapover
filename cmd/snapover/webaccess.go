@@ -29,19 +29,24 @@ func (s webSource) Items(limit int) []webclip.Item {
 	}
 	items := make([]webclip.Item, 0, len(entries))
 	for _, entry := range entries {
-		items = append(items, webclip.Item{
-			ID:     entry.ID,
-			Kind:   entry.Kind,
-			Title:  history.Title(entry),
-			Width:  entry.Width,
-			Height: entry.Height,
-			Size:   int64(entry.Size),
-			Count:  entry.FileCount,
-			Folder: entry.Folder && entry.FileCount == 1,
-			At:     entry.At.UnixMilli(),
-		})
+		items = append(items, webItem(entry))
 	}
 	return items
+}
+
+func webItem(entry history.Entry) webclip.Item {
+	return webclip.Item{
+		Truncated: history.TitleTruncated(entry),
+		ID:        entry.ID,
+		Kind:      entry.Kind,
+		Title:     history.Title(entry),
+		Width:     entry.Width,
+		Height:    entry.Height,
+		Size:      int64(entry.Size),
+		Count:     entry.FileCount,
+		Folder:    entry.Folder && entry.FileCount == 1,
+		At:        entry.At.UnixMilli(),
+	}
 }
 
 func (s webSource) Text(id string) (string, error) {
@@ -79,17 +84,40 @@ func (s webSource) Files(id string) ([]webclip.File, error) {
 	files := make([]webclip.File, 0, len(paths))
 	for index, path := range paths {
 		info, err := os.Lstat(path)
-		// A path that moved or turned into a directory is left out instead of
-		// failing the whole entry.
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
 			continue
 		}
-		files = append(files, webclip.File{Index: index, Name: filepath.Base(path), Size: info.Size(), Path: path})
+		files = append(files, webclip.File{Folder: info.IsDir(), Index: index, Name: filepath.Base(path), Size: info.Size(), Path: path})
 	}
 	if len(files) == 0 {
 		return nil, os.ErrNotExist
 	}
 	return files, nil
+}
+
+func (s webSource) archivePaths(id string) ([]string, error) {
+	entry, ok := s.a.hist.Find(id)
+	if !ok || entry.Kind != string(clip.KindFiles) || (!entry.Folder && entry.FileCount < 2) {
+		return nil, os.ErrNotExist
+	}
+	paths := history.ActiveFilePaths(entry)
+	if len(paths) == 0 || len(paths) != entry.FileCount {
+		return nil, os.ErrNotExist
+	}
+	// A previously ordinary file must not silently expose a replacement
+	// directory and all its descendants.
+	for i, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return nil, os.ErrNotExist
+		}
+		if info.IsDir() && !(len(paths) == 1 && entry.Folder) {
+			if i >= len(entry.FileTree) || !entry.FileTree[i].Directory || entry.FileTree[i].Name != filepath.Base(path) {
+				return nil, os.ErrNotExist
+			}
+		}
+	}
+	return paths, nil
 }
 
 func (a *app) initWebAccess() {
@@ -98,9 +126,19 @@ func (a *app) initWebAccess() {
 	}
 	a.webLang.Store(a.lang())
 	a.webAccess = webclip.New(webclip.Options{
-		Source: webSource{a: a},
-		Log:    a.engine.Log,
-		Lang:   func() string { return a.webLang.Load().(string) },
+		Source:       webSource{a: a},
+		ListChanged:  a.hist.ListChanged,
+		ArchivePaths: webSource{a: a}.archivePaths,
+		FileLimit:    a.engine.FileLimit,
+		TextLimit:    a.engine.TextLimit,
+		ReceiveDir:   a.engine.ReceiveDir,
+		ReceiveText: func(ctx context.Context, text string, allowed func() bool) error {
+			return a.receiveRemoteText(ctx, "Snapover Web", "Snapover Web", text, true, func() bool {
+				return a.webReceive && a.webEnabled && !a.standalone && allowed()
+			})
+		},
+		Log:  a.engine.Log,
+		Lang: func() string { return a.webLang.Load().(string) },
 		// A connecting phone changes the settings row, so redraw it.
 		OnSessions: func(int) { a.update(func() {}) },
 	})
@@ -123,6 +161,8 @@ func (a *app) startWebAccess() {
 }
 
 func (a *app) stopWebAccess() {
+	a.closePickup()
+	a.webReceive = false
 	if a.webCancel != nil {
 		a.webCancel()
 		a.webCancel = nil
@@ -172,6 +212,12 @@ func (a *app) webAccessSettings(c *ui.Context) {
 		ui.Text(c, a.tr("隐私模式开启时暂停访问")).FontSize(13).TextColor(c.Theme().TextMuted)
 		return
 	}
+	if a.webAccess != nil && a.webAccess.Running() {
+		if settingSwitch(c, &a.webReceive, a.trf("允许手机发送文字和文件", "Allow text and files from phones"), a.trf("所有已连接手机均可写入剪贴板和接收文件夹，关闭网页访问后重置", "All connected phones can write to the clipboard and receive folder until web access stops")) {
+			a.webAccess.SetReceive(a.webReceive)
+		}
+		cardDivider(c)
+	}
 	address := ""
 	if a.webAccess != nil {
 		address = a.webAccess.Address()
@@ -203,6 +249,45 @@ func (a *app) webAccessSettings(c *ui.Context) {
 			}
 		}
 	})
+	for _, phone := range a.webAccess.Phones() {
+		cardDivider(c)
+		settingRow(c, phone.Address, phone.Pending, func() {
+			if a.webReceive {
+				if ui.Checkbox(c, &phone.Receive, a.trf("允许发送", "Can send")).Changed() {
+					a.webAccess.SetPhoneReceive(phone.ID, phone.Receive)
+				}
+			}
+			if ui.Button(c, a.tr("断开")).Clicked() {
+				a.webAccess.Disconnect(phone.ID)
+			}
+			label := a.trf("发送到手机", "Send to phone")
+			if phone.Pending != "" {
+				label = a.trf("替换文件", "Replace file")
+			}
+			if ui.Button(c, label).Clicked() {
+				a.offerPhoneFile(phone.ID)
+			}
+		})
+	}
+}
+
+func (a *app) offerPhoneFile(id string) {
+	parent, title, service := a.win, a.tr("选择要发送的文件"), a.webAccess
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title})
+		if err == nil && len(paths) == 0 {
+			return
+		}
+		if err == nil {
+			err = service.OfferFile(id, paths[0])
+		}
+		a.update(func() {
+			a.webError = ""
+			if err != nil {
+				a.webError = a.trf("发送失败，请检查手机连接和文件大小", "Could not send. Check the phone connection and file size.")
+			}
+		})
+	}()
 }
 
 // openWebAccessQR issues a fresh one-time code and shows it. The code in the

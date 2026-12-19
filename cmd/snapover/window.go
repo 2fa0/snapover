@@ -281,14 +281,17 @@ type app struct {
 	lsIncoming     *localsend.IncomingRequest
 	lsIncomingWin  *mygo.Window
 
-	webLang    atomic.Value // language snapshot for HTTP handlers
-	webAccess  *webclip.Service
-	webEnabled bool
-	webCancel  context.CancelFunc
-	webError   string
-	webWin     *mygo.Window
-	webAddress string
-	webQR      *ui.Bitmap
+	pickupWin    *mygo.Window
+	pickupCancel context.CancelFunc
+	webLang      atomic.Value // language snapshot for HTTP handlers
+	webAccess    *webclip.Service
+	webEnabled   bool
+	webReceive   bool
+	webCancel    context.CancelFunc
+	webError     string
+	webWin       *mygo.Window
+	webAddress   string
+	webQR        *ui.Bitmap
 }
 
 func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id *identity.Identity, listen string, addrs []string, peer string) *app {
