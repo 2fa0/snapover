@@ -195,3 +195,62 @@ func copyRegularFile(src, dest string, mode os.FileMode) error {
 	}
 	return nil
 }
+
+// SaveImage copies the stored PNG for id to a user-chosen destination path.
+// It writes through a sibling temporary file so a failed copy leaves any
+// existing file at dest intact.
+func (s *Store) SaveImage(id, dest string) error {
+	if err := s.errDisabled(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	entry, ok := s.findLocked(id)
+	s.mu.Unlock()
+	if !ok || entry.Kind != string(clip.KindImage) || entry.ImageFile == "" {
+		return os.ErrNotExist
+	}
+	src := filepath.Join(s.dir, "blobs", entry.ImageFile)
+	return copyFileAtomic(src, dest, 0o644)
+}
+
+func copyFileAtomic(src, dest string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return os.ErrInvalid
+	}
+	out, err := os.CreateTemp(filepath.Dir(dest), ".snapover-save-*")
+	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Chmod(mode); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}

@@ -300,3 +300,58 @@ func TestStageImageCapacityAndIdleCleanup(t *testing.T) {
 		t.Fatal("empty viewer cache retained bookkeeping or a timer")
 	}
 }
+
+func TestSaveImageCopiesAndOverwrites(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewNRGBA(image.Rect(0, 0, 8, 4))); err != nil {
+		t.Fatal(err)
+	}
+	item, err := clip.FromPNG(raw.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.Add(DirLocal, "", item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "saved.png")
+	if err := s.SaveImage(entry.ID, dest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, item.PNG) {
+		t.Fatal("saved file does not match stored PNG")
+	}
+	if err := os.WriteFile(dest, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveImage(entry.ID, dest); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(dest)
+	if err != nil || !bytes.Equal(got, item.PNG) {
+		t.Fatalf("overwrite did not restore PNG: %v", err)
+	}
+	if err := s.SaveImage("missing", dest); !os.IsNotExist(err) {
+		t.Fatalf("missing image: %v", err)
+	}
+	text, err := clip.FromText("hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	textEntry, err := s.Add(DirLocal, "", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveImage(textEntry.ID, dest); !os.IsNotExist(err) {
+		t.Fatalf("text entry: %v", err)
+	}
+}

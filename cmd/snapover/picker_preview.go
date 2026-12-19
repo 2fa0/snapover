@@ -17,6 +17,11 @@ const (
 	pickPreviewLeaveDelay = 180 * time.Millisecond
 )
 
+var (
+	previewSaveIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>`))
+	previewZoomIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/></svg>`))
+)
+
 type previewHover struct {
 	id    string
 	since time.Time
@@ -239,23 +244,66 @@ func (a *app) loadPickPreview(id string, parent *mygo.Window) {
 								}
 							}
 							ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).Grow(1)
-							if a.pickLoading {
-								label = a.tr("正在加载…")
-							}
-							if ui.Button(c, label).Disabled(a.pickLoading).Clicked() {
-								parent.Update(func() {
-									if a.previewParentActive(parent) {
-										if isText {
+							if isText {
+								if a.pickLoading {
+									label = a.tr("正在加载…")
+								}
+								if ui.Button(c, label).Disabled(a.pickLoading).Clicked() {
+									parent.Update(func() {
+										if a.previewParentActive(parent) {
 											a.loadPickText(id, parent)
-										} else {
+										}
+									})
+								}
+								return
+							}
+							iconBtn := func(key string, icon *ui.SVG, tip string) bool {
+								b := ui.ButtonBase(c.Key(key)).Label(tip).Tooltip(tip).
+									Size(26, 26).Radius(6).Center().
+									Disabled(a.pickLoading).TextColor(t.TextMuted)
+								if a.pickLoading {
+									b.TextColor(t.TextMuted.Alpha(0.55))
+								} else {
+									b.Cursor(ui.CursorPointer)
+									if b.Pressed() {
+										b.Background(t.SurfacePressed).TextColor(t.Text)
+									} else if b.Hovered() {
+										b.Background(t.SurfaceHover).TextColor(t.Text)
+									}
+								}
+								b.Children(func() { ui.Icon(c, icon).FontSize(14) })
+								return b.Clicked()
+							}
+							ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+								saveLabel := a.tr("另存为…")
+								zoomLabel := a.tr("放大查看")
+								if a.pickLoading {
+									saveLabel = a.tr("正在加载…")
+									zoomLabel = a.tr("正在加载…")
+								}
+								if iconBtn("preview-save", previewSaveIcon, saveLabel) {
+									parent.Update(func() {
+										if a.previewParentActive(parent) {
+											dialogParent := a.win
+											if parent == a.picker {
+												dialogParent = nil
+											}
+											a.finishPreview(parent)
+											a.saveImageAs(entry, dialogParent)
+										}
+									})
+								}
+								if iconBtn("preview-zoom", previewZoomIcon, zoomLabel) {
+									parent.Update(func() {
+										if a.previewParentActive(parent) {
 											// The window that opens can zoom the picture
 											// itself, which the card cannot.
 											a.finishPreview(parent)
 											a.openImageViewer(entry)
 										}
-									}
-								})
-							}
+									})
+								}
+							})
 						})
 					})
 				}),
