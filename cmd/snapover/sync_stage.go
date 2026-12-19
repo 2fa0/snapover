@@ -53,7 +53,11 @@ func (a *app) applySyncStage(n clipsync.Notice) {
 		}
 	case clipsync.NoticeFile:
 		if n.FileClipboard && n.FileState == "error" && n.Message != "" {
-			a.setSyncStage("没发出：" + n.Message)
+			if n.FileSending || a.transfer.kind == transferClipboardSend {
+				a.setSyncStage("没发出：" + n.Message)
+			} else {
+				a.setSyncStage(n.Message)
+			}
 		}
 	}
 }

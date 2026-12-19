@@ -183,8 +183,12 @@ func TestFileClipboardCannotOverwriteNewerCopies(t *testing.T) {
 			}
 			endStagedClipboard(t, s, raw)
 			result := fileResult(t, results)
-			if result.State != "error" {
-				t.Fatalf("stale file published: %+v", result)
+			wantState := "error"
+			if newer == "local" || newer == "remote" {
+				wantState = "history"
+			}
+			if result.State != wantState {
+				t.Fatalf("stale file state=%q want %q: %+v", result.State, wantState, result)
 			}
 			got, _ := b.Board.Snapshot()
 			if got.Kind == clip.KindFiles || (newer == "local" || newer == "remote") && got.Text != text.Text {
@@ -321,7 +325,7 @@ func TestReceivedFileClipboardConflictIsKeptInHistory(t *testing.T) {
 	}
 	endStagedClipboard(t, sender, raw)
 	result := fileResult(t, results)
-	if result.State != "error" || !strings.Contains(result.Message, "历史") {
+	if result.State != "history" || !strings.Contains(result.Message, "历史") {
 		t.Fatalf("wrong publication result: %+v", result)
 	}
 	got, _ := b.Board.Snapshot()
@@ -334,5 +338,69 @@ func TestReceivedFileClipboardConflictIsKeptInHistory(t *testing.T) {
 	}
 	if _, err := store.FilePreview(entries[0].ID); err != nil {
 		t.Fatal("saved file preview unavailable", err)
+	}
+}
+
+func TestFileClipboardHistoryOnlyReportsNonFatalOnBothSides(t *testing.T) {
+	a, b := newPair(t)
+	senderSync := make(chan Notice, 16)
+	senderFile := make(chan Notice, 16)
+	recvFile := make(chan Notice, 16)
+	a.mu.Lock()
+	a.OnNotice = func(n Notice) error {
+		switch n.Kind {
+		case NoticeSync:
+			senderSync <- n
+		case NoticeFile:
+			senderFile <- n
+		}
+		return nil
+	}
+	a.mu.Unlock()
+	b.mu.Lock()
+	b.OnNotice = func(n Notice) error {
+		if n.Kind == NoticeFile {
+			recvFile <- n
+		}
+		return nil
+	}
+	b.localActive = time.Now()
+	b.mu.Unlock()
+
+	observeFiles(t, a, clipboardFiles(t))
+	deadline := time.After(3 * time.Second)
+	var gotSenderSync, gotSenderFile, gotRecvFile bool
+	for !(gotSenderSync && gotSenderFile && gotRecvFile) {
+		select {
+		case n := <-senderSync:
+			if n.ClipboardState == "error" {
+				t.Fatalf("sender reported error: %+v", n)
+			}
+			if n.ClipboardState == "history" {
+				gotSenderSync = true
+			}
+		case n := <-senderFile:
+			if n.FileState == "error" {
+				t.Fatalf("sender file reported error: %+v", n)
+			}
+			if n.FileState == "history" {
+				if !n.FileSending {
+					t.Fatalf("sender file notice missing FileSending: %+v", n)
+				}
+				gotSenderFile = true
+			}
+		case n := <-recvFile:
+			if n.FileState == "error" {
+				t.Fatalf("receiver file reported error: %+v", n)
+			}
+			if n.FileState == "history" {
+				if n.FileSending || n.Message != "已存入历史，未覆盖剪贴板" {
+					t.Fatalf("unexpected receiver history notice: %+v", n)
+				}
+				gotRecvFile = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for history notices: senderSync=%v senderFile=%v recvFile=%v", gotSenderSync, gotSenderFile, gotRecvFile)
+		}
 	}
 }

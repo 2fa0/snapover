@@ -156,6 +156,7 @@ func (s *Session) reportFileClipboard(item queuedItem, name, state string, done,
 		s.onFile(Notice{
 			Kind:          NoticeFile,
 			FileClipboard: true,
+			FileSending:   true,
 			FileName:      name,
 			FileState:     state,
 			FileDone:      done,
@@ -170,6 +171,8 @@ func (s *Session) reportFileClipboard(item queuedItem, name, state string, done,
 	switch state {
 	case "complete":
 		ack.State = "complete"
+	case "history":
+		ack.State = "history"
 	case "error":
 		ack.State = "error"
 	case "cancelled":
@@ -195,7 +198,7 @@ func (s *Session) sendFileClipboard(item queuedItem) error {
 			message = fmt.Sprintf("正在同步文件剪贴板… %d%%", percent)
 		case "waiting":
 			message = "正在同步文件剪贴板… 100%"
-		case "error":
+		case "history", "error":
 			if err != nil {
 				message = err.Error()
 			}
@@ -248,6 +251,10 @@ func (s *Session) sendFileClipboard(item queuedItem) error {
 		}
 		report(state, done, total, nil)
 	}, &item)
+	if errors.Is(err, errHistoryOnly) {
+		report("history", lastTotal, lastTotal, err)
+		return nil
+	}
 	if err != nil {
 		return finish(err)
 	}

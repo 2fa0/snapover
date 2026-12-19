@@ -16,6 +16,8 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"time"
 )
 
@@ -36,39 +38,52 @@ type Identity struct {
 // LoadOrCreate reads identity/ under dataDir, or generates an ECDSA P-256
 // certificate on first launch. device id is the first 16 bytes of
 // SHA-256(SPKI), hex. Fingerprint is SHA-256 of the certificate DER.
+// If the certificate and private key are incomplete, damaged, or mismatched,
+// the broken pair is moved aside and regenerated.
 func LoadOrCreate(dataDir string) (*Identity, error) {
 	dir := filepath.Join(dataDir, "identity")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	certPath := filepath.Join(dir, certFile)
-	keyPath := filepath.Join(dir, keyFile)
-	if _, err := os.Stat(certPath); errors.Is(err, os.ErrNotExist) {
-		if err := generate(dir); err != nil {
-			return nil, err
-		}
-	} else if err != nil {
+	id, recoverable, err := load(dir)
+	if err == nil {
+		return id, nil
+	}
+	if !recoverable {
 		return nil, err
 	}
+	if err := quarantineBrokenPair(dir); err != nil {
+		return nil, err
+	}
+	if err := generate(dir); err != nil {
+		return nil, err
+	}
+	id, _, err = load(dir)
+	return id, err
+}
+
+func load(dir string) (*Identity, bool, error) {
+	certPath := filepath.Join(dir, certFile)
+	keyPath := filepath.Join(dir, keyFile)
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
-		return nil, err
+		return nil, errors.Is(err, os.ErrNotExist), err
 	}
 	keyPEM, err := os.ReadFile(keyPath)
 	if err != nil {
-		return nil, err
+		return nil, errors.Is(err, os.ErrNotExist), err
 	}
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	id, err := DeviceID(leaf)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	return &Identity{
 		Dir:         dir,
@@ -76,7 +91,23 @@ func LoadOrCreate(dataDir string) (*Identity, error) {
 		Fingerprint: Fingerprint(leaf),
 		Certificate: leaf,
 		TLS:         pair,
-	}, nil
+	}, false, nil
+}
+
+func quarantineBrokenPair(dir string) error {
+	suffix := ".broken-" + time.Now().UTC().Format("20060102-150405.000000000")
+	for _, name := range []string{certFile, keyFile} {
+		src := filepath.Join(dir, name)
+		if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := os.Rename(src, src+suffix); err != nil {
+			return err
+		}
+	}
+	return syncDir(dir)
 }
 
 func generate(dir string) error {
@@ -114,13 +145,64 @@ func generate(dir string) error {
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	if err := os.WriteFile(filepath.Join(dir, certFile), certPEM, 0o644); err != nil {
+	if err := writeFileDurable(filepath.Join(dir, keyFile), keyPEM, 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, keyFile), keyPEM, 0o600); err != nil {
+	if err := writeFileDurable(filepath.Join(dir, certFile), certPEM, 0o644); err != nil {
 		return err
 	}
 	return nil
+}
+
+func writeFileDurable(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return syncDir(dir)
+}
+
+func syncDir(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	closeErr := d.Close()
+	if err != nil && (errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EINVAL)) {
+		return closeErr
+	}
+	return errors.Join(err, closeErr)
 }
 
 // DeviceID is the hex of the first 16 bytes of SHA-256(SPKI).

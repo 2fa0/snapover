@@ -221,3 +221,30 @@ func TestManualModeDropsAutomaticQueue(t *testing.T) {
 		t.Fatalf("kept %q explicit=%v", got.Text, got.explicit)
 	}
 }
+
+func TestCopyShortcutCancelConcurrentWithHandleLocal(t *testing.T) {
+	e := copyTestEngine(t)
+	e.SetManualSync(true)
+	item := mustText(t, "race-check")
+	for seq := uint64(1); seq <= 200; seq++ {
+		result, claimed, cancel, err := e.CopyNext(seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func(s uint64) {
+			defer close(done)
+			e.HandleLocal(s+1, item)
+		}(seq)
+		go func() {
+			<-claimed
+			cancel()
+		}()
+		<-done
+		cancel()
+		select {
+		case <-result:
+		default:
+		}
+	}
+}

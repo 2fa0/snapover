@@ -3,13 +3,18 @@
 package front
 
 import (
+	"runtime"
 	"strings"
+	"sync"
 	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
 
 var (
+	selNew             = objc.RegisterName("new")
+	selDrain           = objc.RegisterName("drain")
 	selSharedWorkspace = objc.RegisterName("sharedWorkspace")
 	selFrontmost       = objc.RegisterName("frontmostApplication")
 	selLocalizedName   = objc.RegisterName("localizedName")
@@ -17,14 +22,47 @@ var (
 	selUTF8String      = objc.RegisterName("UTF8String")
 )
 
+var worker = struct {
+	once sync.Once
+	jobs chan func()
+	err  error
+}{}
+
+func onWorker(job func()) {
+	worker.once.Do(func() {
+		worker.jobs = make(chan func())
+		go func() {
+			runtime.LockOSThread()
+			if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
+				worker.err = err
+			}
+			for job := range worker.jobs {
+				pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(selNew)
+				job()
+				pool.Send(selDrain)
+			}
+		}()
+	})
+	done := make(chan struct{})
+	worker.jobs <- func() {
+		defer close(done)
+		job()
+	}
+	<-done
+}
+
 // CurrentSource is the app in front.
 // It does not need Accessibility permission. Zero means unknown.
 func CurrentSource() Source {
-	ws := objc.ID(objc.GetClass("NSWorkspace")).Send(selSharedWorkspace)
-	if ws == 0 {
-		return Source{}
-	}
-	return describe(ws.Send(selFrontmost))
+	var out Source
+	onWorker(func() {
+		ws := objc.ID(objc.GetClass("NSWorkspace")).Send(selSharedWorkspace)
+		if ws == 0 {
+			return
+		}
+		out = describe(ws.Send(selFrontmost))
+	})
+	return out
 }
 
 // describe names a running application, preferring its localized name and

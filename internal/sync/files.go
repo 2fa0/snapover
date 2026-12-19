@@ -470,6 +470,12 @@ func (s *Session) sendFileMode(ctx context.Context, path string, progress func(i
 	}
 	result, err := s.waitFileResult(ctx, results, "complete")
 	if err != nil {
+		if result.State == "error" || result.State == "history" {
+			rejected = true
+		}
+		if clipboard != nil && result.State == "history" {
+			return "", errHistoryOnly
+		}
 		return "", err
 	}
 	return result.Message, nil
@@ -671,8 +677,13 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 					err = s.finishFileClipboard(current, path)
 					current.clipboard.lease.Release(err == nil || current.clipboard.prepared)
 					if err != nil {
-						s.rejectFile(end.ItemID, err.Error())
-						s.fileNotice(current, "error", "", err.Error())
+						if errors.Is(err, errHistoryOnly) {
+							s.respond(wire.TypeFileResult, wire.FileResult{ItemID: end.ItemID, State: "history", Message: err.Error()})
+							s.fileNotice(current, "history", "", "已存入历史，未覆盖剪贴板")
+						} else {
+							s.rejectFile(end.ItemID, err.Error())
+							s.fileNotice(current, "error", "", err.Error())
+						}
 					} else {
 						s.respond(wire.TypeFileResult, wire.FileResult{ItemID: end.ItemID, State: "complete"})
 						s.fileNotice(current, "complete", "", "已可粘贴")

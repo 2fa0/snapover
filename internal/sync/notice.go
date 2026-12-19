@@ -36,6 +36,7 @@ type Notice struct {
 	FileDone       int64
 	FileTotal      int64
 	FileClipboard  bool
+	FileSending    bool
 	ClipboardState string
 	SessionID      string
 	Route          lan.Route

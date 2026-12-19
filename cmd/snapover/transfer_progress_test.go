@@ -125,3 +125,73 @@ func TestReceiveFolderStaysSilent(t *testing.T) {
 		t.Fatal(a.receiveMessage)
 	}
 }
+
+func TestFileClipboardHistoryOnlyUsesDoneToneAndNoSendErrorPrefix(t *testing.T) {
+	sender := interfaceTestApp(t)
+	sender.status = "已连接"
+	sender.apply(clipsync.Notice{
+		Kind:          clipsync.NoticeFile,
+		FileClipboard: true,
+		FileSending:   true,
+		FileState:     phaseSending,
+		FileName:      "movie.mp4",
+		FileDone:      10 << 20,
+		FileTotal:     40 << 20,
+	}, nil)
+	sender.apply(clipsync.Notice{
+		Kind:          clipsync.NoticeFile,
+		FileClipboard: true,
+		FileSending:   true,
+		FileState:     phaseHistory,
+		FileName:      "movie.mp4",
+		FileDone:      40 << 20,
+		FileTotal:     40 << 20,
+		Message:       "对端刚复制过内容，已存入对端历史，未覆盖剪贴板",
+	}, nil)
+	if sender.transfer.tone() != toneDone {
+		t.Fatalf("sender history tone=%v want toneDone", sender.transfer.tone())
+	}
+	if label, ok := sender.transferStatusText(); !ok || label != "已到对方历史，未覆盖剪贴板" {
+		t.Fatalf("sender history label=%q ok=%v", label, ok)
+	}
+
+	receiver := interfaceTestApp(t)
+	receiver.status = "已连接"
+	receiver.apply(clipsync.Notice{
+		Kind:          clipsync.NoticeFile,
+		FileClipboard: true,
+		FileState:     phaseReceiving,
+		FileName:      "movie.mp4",
+		FileDone:      10 << 20,
+		FileTotal:     40 << 20,
+	}, nil)
+	receiver.apply(clipsync.Notice{
+		Kind:          clipsync.NoticeFile,
+		FileClipboard: true,
+		FileState:     phaseHistory,
+		FileName:      "movie.mp4",
+		FileDone:      40 << 20,
+		FileTotal:     40 << 20,
+		Message:       "已存入历史，未覆盖剪贴板",
+	}, nil)
+	if receiver.transfer.tone() != toneDone {
+		t.Fatalf("receiver history tone=%v want toneDone", receiver.transfer.tone())
+	}
+	if label, ok := receiver.transferStatusText(); !ok || label != "已存入历史，未覆盖剪贴板" {
+		t.Fatalf("receiver history label=%q ok=%v", label, ok)
+	}
+	if receiver.syncFailure != "" {
+		t.Fatalf("receiver history set syncFailure=%q", receiver.syncFailure)
+	}
+
+	receiver.apply(clipsync.Notice{
+		Kind:          clipsync.NoticeFile,
+		FileClipboard: true,
+		FileState:     phaseError,
+		FileName:      "movie.mp4",
+		Message:       "磁盘空间不足",
+	}, nil)
+	if receiver.syncFailure != "磁盘空间不足" {
+		t.Fatalf("receiver file error should not have send prefix: %q", receiver.syncFailure)
+	}
+}

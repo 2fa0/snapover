@@ -29,6 +29,7 @@ const (
 	phaseReceiving = "receiving"
 	phaseUnpacking = "unpacking"
 	phaseComplete  = "complete"
+	phaseHistory   = "history"
 	phaseError     = "error"
 )
 
@@ -50,7 +51,7 @@ func (t transferProgress) bar() float64 {
 	switch t.phase {
 	case phasePacking, phaseUnpacking:
 		return -1
-	case phaseWaiting, phaseComplete:
+	case phaseWaiting, phaseComplete, phaseHistory:
 		return 1
 	case phaseError:
 		if t.total > 0 {
@@ -97,6 +98,11 @@ func (t transferProgress) label() string {
 		default:
 			return "已可粘贴 " + name
 		}
+	case phaseHistory:
+		if t.kind == transferClipboardSend {
+			return "已到对方历史，未覆盖剪贴板"
+		}
+		return "已存入历史，未覆盖剪贴板"
 	case phaseError:
 		if t.message != "" {
 			return t.message
@@ -110,7 +116,7 @@ func (t transferProgress) label() string {
 // tone tells a finished transfer from a failed one, which the bar shows.
 func (t transferProgress) tone() progressTone {
 	switch t.phase {
-	case phaseComplete:
+	case phaseComplete, phaseHistory:
 		return toneDone
 	case phaseError:
 		return toneFailed
@@ -129,7 +135,7 @@ func (t transferProgress) glanceable(now time.Time) bool {
 	if t.phase == "" {
 		return false
 	}
-	if t.phase == phaseComplete || t.phase == phaseError {
+	if t.phase == phaseComplete || t.phase == phaseHistory || t.phase == phaseError {
 		return t.glanced && !t.hideAt.IsZero() && now.Before(t.hideAt)
 	}
 	if t.total >= largeTransferBytes {
@@ -142,12 +148,15 @@ func transferKindOf(n clipsync.Notice, current string) string {
 	if !n.FileClipboard {
 		return transferFileReceive
 	}
+	if n.FileSending {
+		return transferClipboardSend
+	}
 	switch n.FileState {
 	case phasePacking, phaseSending, phaseWaiting:
 		return transferClipboardSend
 	case phaseReceiving, phaseUnpacking:
 		return transferClipboardReceive
-	case phaseComplete, phaseError:
+	case phaseComplete, phaseHistory, phaseError:
 		if current == transferClipboardSend || current == transferClipboardReceive {
 			return current
 		}
@@ -158,7 +167,7 @@ func transferKindOf(n clipsync.Notice, current string) string {
 }
 
 func (a *app) beginOrUpdateTransfer(kind, phase, name string, done, total int64, message string) {
-	same := a.transfer.kind == kind && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseError
+	same := a.transfer.kind == kind && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError
 	if !same {
 		a.transfer = transferProgress{
 			kind:    kind,
@@ -178,7 +187,7 @@ func (a *app) beginOrUpdateTransfer(kind, phase, name string, done, total int64,
 		a.transfer.total = total
 	}
 	switch phase {
-	case phaseComplete, phaseError:
+	case phaseComplete, phaseHistory, phaseError:
 		now := time.Now()
 		if a.transfer.glanced || a.transfer.total >= largeTransferBytes || (!a.transfer.started.IsZero() && now.Sub(a.transfer.started) >= transferGlanceAfter) {
 			a.transfer.glanced = true
@@ -200,7 +209,7 @@ func (a *app) armTransferTimers() {
 		return
 	}
 	gen := a.transfer.gen
-	if a.transfer.phase == phaseComplete || a.transfer.phase == phaseError {
+	if a.transfer.phase == phaseComplete || a.transfer.phase == phaseHistory || a.transfer.phase == phaseError {
 		if a.transfer.hideAt.IsZero() {
 			return
 		}
@@ -261,7 +270,7 @@ func (a *app) applyFileTransfer(n clipsync.Notice) {
 	case "cancelled":
 		a.clearTransfer()
 		return
-	case phasePacking, phaseSending, phaseWaiting, phaseReceiving, phaseUnpacking, phaseComplete, phaseError:
+	case phasePacking, phaseSending, phaseWaiting, phaseReceiving, phaseUnpacking, phaseComplete, phaseHistory, phaseError:
 	default:
 		return
 	}
@@ -281,8 +290,12 @@ func (a *app) applyClipboardTransfer(n clipsync.Notice) {
 	case "cancelled":
 		a.clearTransfer()
 	case "complete":
-		if a.transfer.kind == transferClipboardSend && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseError {
+		if a.transfer.kind == transferClipboardSend && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError {
 			a.beginOrUpdateTransfer(transferClipboardSend, phaseComplete, a.transfer.name, a.transfer.done, a.transfer.total, "")
+		}
+	case "history":
+		if a.transfer.kind == transferClipboardSend && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError {
+			a.beginOrUpdateTransfer(transferClipboardSend, phaseHistory, a.transfer.name, a.transfer.done, a.transfer.total, "")
 		}
 	}
 }
@@ -293,7 +306,7 @@ func (a *app) pumpTransfer(c *ui.Context) {
 		return
 	}
 	glanced := a.transfer.glanceable(now)
-	if a.transfer.phase == phaseComplete || a.transfer.phase == phaseError {
+	if a.transfer.phase == phaseComplete || a.transfer.phase == phaseHistory || a.transfer.phase == phaseError {
 		if !glanced {
 			a.clearTransfer()
 			return
@@ -378,7 +391,7 @@ func (a *app) syncTransferHUD() {
 		if a.transferWin == win {
 			a.transferWin = nil
 		}
-		if a.transfer.gen == gen && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseError {
+		if a.transfer.gen == gen && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError {
 			a.transfer.dismissed = true
 		}
 	})

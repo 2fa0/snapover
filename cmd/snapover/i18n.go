@@ -998,6 +998,8 @@ var enStrings = map[string]string{
 	"打开系统设置失败，请按连接帮助中的步骤手动打开":   "Failed to open system settings; follow Connection Help to open them manually",
 	"手填地址": "Enter Address",
 	"已到对方，未覆盖剪贴板（对方刚复制过）":           "Reached the other computer, but did not replace its clipboard (it just copied)",
+	"已到对方历史，未覆盖剪贴板":                "Saved to peer history without replacing the clipboard",
+	"已存入历史，未覆盖剪贴板":                 "Saved to history without replacing the clipboard",
 	"对方未写入剪贴板":                      "The other computer did not write to the clipboard",
 	"本机未写入剪贴板，已存历史":                 "Not written to this clipboard; saved in history",
 	"远程桌面剪贴板盖掉了刚才的内容。请关掉该连接的剪贴板共享。": "Remote Desktop clipboard replaced the content. Turn off clipboard sharing for that connection.",

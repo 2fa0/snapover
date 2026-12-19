@@ -234,13 +234,14 @@ func (e *Engine) handleLocal(item clip.Item, request *copyRequest, seq uint64) e
 	sess := e.sess
 	policy := e.policyLocked()
 	manual := e.manualSync
+	cancelled := request != nil && request.cancelled
 	e.mu.Unlock()
 
 	send, msg := localSend(policy, item, sess != nil)
 	if send && item.Kind == clip.KindFiles && !sess.fileClipboardSupported {
 		send, msg = false, "对方版本不支持文件剪贴板，请更新对方的 Snapover"
 	}
-	if request != nil && request.cancelled {
+	if cancelled {
 		e.allowLocalRetry(sess, id)
 		e.notify(Notice{Kind: NoticeLocal, Item: item})
 		return errors.New("复制处理超时，已保留在本机历史，请稍后查看")
