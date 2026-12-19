@@ -735,3 +735,31 @@ func TestConnectByAddressLayoutSeparatesLocalAddressAndInput(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsInteropTabAndStandaloneHiding(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.page = pageSettings
+	tt := ui.NewTester(a.settingsPage, 960, 1200)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	clickInterface(t, tt, "存储与文件")
+	if !tt.HasText("历史存储") || !tt.HasText("文件传输") || tt.HasText("LocalSend") || tt.HasText("手机访问") {
+		t.Fatal("storage tab should keep only history storage and file transfer")
+	}
+
+	clickInterface(t, tt, "手机与互通")
+	if a.settingsTab != settingsTabInterop || !tt.HasText("手机访问") || !tt.HasText("LocalSend") {
+		t.Fatal("interop tab should show phone access and LocalSend")
+	}
+
+	a.standalone = true
+	tt.Frame()
+	if tt.HasText("手机与互通") || a.settingsTab != settingsTabSync {
+		t.Fatal("standalone mode should hide the interop tab and fall back to sync")
+	}
+
+	clickInterface(t, tt, "通用")
+	if a.settingsTab != settingsTabGeneral || !tt.HasText("通用与外观") {
+		t.Fatal("general tab should still work in standalone mode")
+	}
+}

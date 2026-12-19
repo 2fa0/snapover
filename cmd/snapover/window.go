@@ -38,7 +38,8 @@ const (
 const (
 	settingsTabSync    = 0
 	settingsTabStorage = 1
-	settingsTabGeneral = 2
+	settingsTabInterop = 2
+	settingsTabGeneral = 3
 )
 
 type app struct {
@@ -896,9 +897,33 @@ func (a *app) view(c *ui.Context) {
 
 func (a *app) settingsPage(c *ui.Context) {
 	t := c.Theme()
+	if a.standalone && a.settingsTab == settingsTabInterop {
+		a.settingsTab = settingsTabSync
+	}
 	ui.Row(c).Children(func() {
-		if ui.Segmented(c, &a.settingsTab, a.trf("同步", "Sync"), a.tr("存储与文件"), a.tr("通用")).Label(a.tr("设置分类")).Changed() {
-			a.cancelShortcutRecording()
+		if a.standalone {
+			selected := 0
+			switch a.settingsTab {
+			case settingsTabStorage:
+				selected = 1
+			case settingsTabGeneral:
+				selected = 2
+			}
+			if ui.Segmented(c, &selected, a.trf("同步", "Sync"), a.tr("存储与文件"), a.tr("通用")).Label(a.tr("设置分类")).Changed() {
+				switch selected {
+				case 1:
+					a.settingsTab = settingsTabStorage
+				case 2:
+					a.settingsTab = settingsTabGeneral
+				default:
+					a.settingsTab = settingsTabSync
+				}
+				a.cancelShortcutRecording()
+			}
+		} else {
+			if ui.Segmented(c, &a.settingsTab, a.trf("同步", "Sync"), a.tr("存储与文件"), a.tr("手机与互通"), a.tr("通用")).Label(a.tr("设置分类")).Changed() {
+				a.cancelShortcutRecording()
+			}
 		}
 	})
 	switch a.settingsTab {
@@ -906,9 +931,10 @@ func (a *app) settingsPage(c *ui.Context) {
 		settingsGroup(c, a.tr("历史存储"), func() { a.historyStorageSettings(c) })
 		if !a.standalone {
 			settingsGroup(c, a.tr("文件传输"), func() { a.fileTransferSettings(c) })
-			settingsGroup(c, "LocalSend", func() { a.localSendSettings(c) })
-			settingsGroup(c, a.tr("手机访问"), func() { a.webAccessSettings(c) })
 		}
+	case settingsTabInterop:
+		settingsGroup(c, a.tr("手机访问"), func() { a.webAccessSettings(c) })
+		settingsGroup(c, "LocalSend", func() { a.localSendSettings(c) })
 	case settingsTabGeneral:
 		settingsGroup(c, a.tr("通用与外观"), func() {
 			if settingSwitch(c, &a.openAtLogin, a.tr("开机启动"), "") {

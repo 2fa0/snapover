@@ -22,11 +22,11 @@ import (
 func TestWebAccessSettingsCard(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.page = pageSettings
-	a.settingsTab = settingsTabStorage
+	a.settingsTab = settingsTabInterop
 	tt := ui.NewTester(a.settingsPage, 960, 1400)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	if !tt.HasText("手机访问") || !tt.HasText("网页访问") {
-		t.Fatal("storage settings missing the phone access card")
+		t.Fatal("interop settings missing the phone access card")
 	}
 	if tt.HasText("没有可用的局域网 IPv4 地址") {
 		t.Fatal("disabled web access should hide the address row")

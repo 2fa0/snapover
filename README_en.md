@@ -116,8 +116,8 @@ Every shortcut can be changed in Settings. Quick paste on macOS requires **Syste
 - **Sync on your terms**: automatic or manual sync, pause, text only, exclude applications or switch the list to a whitelist, or ignore just the next copy — each has its own control.
 - **Work across networks**: when the two computers are on different networks, connect both to Tailscale and enable it in Snapover for an encrypted peer-to-peer link. Discovery and connection still use physical subnets by default.
 - **Standalone mode**: use Snapover purely for local clipboard history and quick paste, with no listening port and no network announcements.
-- **LocalSend interop**: turn on **LocalSend Compatibility** under **Settings → Storage & Files → LocalSend** to pick a nearby LocalSend device on the **Send File** page; received files go to the receiving folder.
-- **Web access from a phone**: turn on **Web Access** under **Settings → Storage & Files → Phone Access** and scan the QR code. Android and iPhone browsers can copy text from history, save images and download files without installing anything. Web access uses plain HTTP. Enable it only on trusted networks.
+- **LocalSend interop**: turn on **LocalSend Compatibility** under **Settings → Phone & Sharing → LocalSend** to pick a nearby LocalSend device on the **Send File** page; received files go to the receiving folder.
+- **Web access from a phone**: turn on **Web Access** under **Settings → Phone & Sharing → Phone Access** and scan the QR code. Android and iPhone browsers can copy text from history, save images and download files without installing anything. Web access uses plain HTTP. Enable it only on trusted networks.
 - **Other preferences**: custom shortcuts, English and Chinese interfaces, launch at login and automatic updates; on Windows, transfers can keep the machine awake.
 
 Limits at a glance:

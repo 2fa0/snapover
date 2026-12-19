@@ -19,11 +19,11 @@ import (
 func TestLocalSendSettingsCard(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.page = pageSettings
-	a.settingsTab = settingsTabStorage
+	a.settingsTab = settingsTabInterop
 	tt := ui.NewTester(a.settingsPage, 960, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	if !tt.HasText("LocalSend") || !tt.HasText("兼容 LocalSend") {
-		t.Fatal("storage settings missing LocalSend card")
+		t.Fatal("interop settings missing LocalSend card")
 	}
 	if tt.HasText("接收方式") {
 		t.Fatal("disabled LocalSend should hide detail rows")

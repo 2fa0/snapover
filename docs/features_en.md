@@ -507,7 +507,7 @@ The app's own executable can also be called directly:
 
 ## LocalSend compatibility
 
-Enable **Settings → Storage & Files → LocalSend → LocalSend Compatibility**, then switch to
+Enable **Settings → Phone & Sharing → LocalSend → LocalSend Compatibility**, then switch to
 **Send File** in the sidebar and choose a nearby LocalSend device. From clipboard history,
 **Send to LocalSend** opens the same **Send File** page for a text, image or file entry.
 Only regular files are supported. A batch reports how many files the recipient
@@ -531,7 +531,7 @@ plain HTTP requires confirmation on every send. PINs require HTTPS.
 
 ## Web access from a phone
 
-Turn on **Settings → Storage & Files → Phone Access → Web Access**, press
+Turn on **Settings → Phone & Sharing → Phone Access → Web Access**, press
 **QR Code**, and scan it with the phone camera. The browser shows the recent
 clipboard history: text can be copied, images saved, files downloaded. Nothing
 needs to be installed on the phone.

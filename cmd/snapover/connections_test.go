@@ -304,7 +304,7 @@ func TestTailscaleControlsAndSavedAddressesAreAvailableInNativeUI(t *testing.T) 
 		t.Fatal("Tailscale setting missing on devices page")
 	}
 	a.page = pageSettings
-	for _, tab := range []int{settingsTabSync, settingsTabStorage, settingsTabGeneral} {
+	for _, tab := range []int{settingsTabSync, settingsTabStorage, settingsTabInterop, settingsTabGeneral} {
 		a.settingsTab = tab
 		tt.Frame()
 		if tt.HasText("允许通过 Tailscale 连接") {
