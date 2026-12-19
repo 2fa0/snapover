@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -182,12 +181,11 @@ func TestMenuBarIconSaveFailureKeepsPreviousSelection(t *testing.T) {
 	if a.menuBarIconError != "" {
 		t.Fatal(a.menuBarIconError)
 	}
-	if err := os.Mkdir(a.cfg.Path+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	originalPath := a.cfg.Path
+	a.cfg.Path = t.TempDir()
 	tt := ui.NewTester(a.menuBarIconSettings, 600, 180)
 	clickInterface(t, tt, "信封")
-	got, err := settings.Load(filepath.Dir(a.cfg.Path))
+	got, err := settings.Load(filepath.Dir(originalPath))
 	if err != nil {
 		t.Fatal(err)
 	}

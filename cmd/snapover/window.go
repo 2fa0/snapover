@@ -96,6 +96,7 @@ type app struct {
 	keepAwakeWorker           keepAwakeSession
 	keepAwakeError            string
 	standalone                bool
+	standaloneMu              sync.Mutex // Serializes CLI reads with UI updates.
 	netCancel                 context.CancelFunc
 	syncMode                  int
 	syncModeError             string
@@ -243,6 +244,7 @@ type app struct {
 	dialAddr               string
 	transferWin            *mygo.Window
 	transfer               transferProgress
+	otherTransfer          transferProgress
 	networkGuide           *networkGuide
 	openingNetworkSettings bool
 	filePaths              []string
@@ -601,6 +603,10 @@ func (a *app) onNotice(n clipsync.Notice) error {
 			entry, err = a.hist.Add(dir, peer, n.Item)
 		}
 		if errors.Is(err, context.Canceled) {
+			// A cancelled remote save must never produce a history-only acknowledgement.
+			if n.Kind == clipsync.NoticeRemote {
+				return err
+			}
 			return nil
 		}
 		if entry.ID != "" {
@@ -732,7 +738,9 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 		}
 		if n.ClipboardState == "cancelled" {
 			a.applySyncStage(n)
-			a.clearTransfer()
+			if n.ItemID != "" {
+				a.cancelFileTransfer(transferClipboardSend, n.ItemID)
+			}
 			break
 		}
 		a.syncSessionID = n.SessionID
@@ -741,7 +749,6 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 			a.syncStatus = "已确认写入对端剪贴板"
 		}
 		a.applySyncStage(n)
-		a.applyClipboardTransfer(n)
 	case clipsync.NoticeFile:
 		if n.FileClipboard {
 			a.applyFileTransfer(n)
@@ -1381,7 +1388,7 @@ func (a *app) pinSelected() {
 	if !ok {
 		return
 	}
-	a.startHistoryMutation(func() error { return a.hist.SetPinned(entry.ID, !entry.Pinned) }, "已更新置顶", false)
+	a.startHistoryMutation(func() error { return a.setPinned(entry.ID, !entry.Pinned) }, "已更新置顶", false)
 }
 
 func (a *app) deleteSelected() {
@@ -1539,4 +1546,12 @@ func (a *app) displayStatus() string {
 
 func (a *app) reportStatusError(message string) {
 	a.status, a.statusError = message, message
+}
+
+func (a *app) setPinned(id string, on bool) error {
+	ctx := a.root
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return a.hist.SetPinnedContext(ctx, id, on)
 }

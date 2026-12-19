@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -223,19 +222,16 @@ func TestAddressDeletionAffectsOnlyTargetHandshake(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			originalPath := a.Peers.path
 			if tc.failSave {
-				if err := os.Mkdir(a.Peers.path+".tmp", 0700); err != nil {
-					t.Fatal(err)
-				}
+				a.Peers.path = t.TempDir()
 			}
 			err := a.RemoveTailscaleAddress(id)
 			if (err != nil) != tc.failSave {
 				t.Fatalf("deleting address: %v", err)
 			}
 			if tc.failSave {
-				if err := os.Remove(a.Peers.path + ".tmp"); err != nil {
-					t.Fatal(err)
-				}
+				a.Peers.path = originalPath
 			}
 			gate.unblock()
 			if !tc.samePeer || tc.failSave {

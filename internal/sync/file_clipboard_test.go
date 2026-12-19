@@ -369,10 +369,19 @@ func TestFileClipboardHistoryOnlyReportsNonFatalOnBothSides(t *testing.T) {
 
 	observeFiles(t, a, clipboardFiles(t))
 	deadline := time.After(3 * time.Second)
+	var itemID string
+	checkID := func(n Notice) {
+		t.Helper()
+		if n.ItemID == "" || (itemID != "" && n.ItemID != itemID) {
+			t.Fatalf("transfer ID changed: %q -> %q", itemID, n.ItemID)
+		}
+		itemID = n.ItemID
+	}
 	var gotSenderSync, gotSenderFile, gotRecvFile bool
 	for !(gotSenderSync && gotSenderFile && gotRecvFile) {
 		select {
 		case n := <-senderSync:
+			checkID(n)
 			if n.ClipboardState == "error" {
 				t.Fatalf("sender reported error: %+v", n)
 			}
@@ -380,6 +389,7 @@ func TestFileClipboardHistoryOnlyReportsNonFatalOnBothSides(t *testing.T) {
 				gotSenderSync = true
 			}
 		case n := <-senderFile:
+			checkID(n)
 			if n.FileState == "error" {
 				t.Fatalf("sender file reported error: %+v", n)
 			}
@@ -390,6 +400,7 @@ func TestFileClipboardHistoryOnlyReportsNonFatalOnBothSides(t *testing.T) {
 				gotSenderFile = true
 			}
 		case n := <-recvFile:
+			checkID(n)
 			if n.FileState == "error" {
 				t.Fatalf("receiver file reported error: %+v", n)
 			}
@@ -402,5 +413,25 @@ func TestFileClipboardHistoryOnlyReportsNonFatalOnBothSides(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("timed out waiting for history notices: senderSync=%v senderFile=%v recvFile=%v", gotSenderSync, gotSenderFile, gotRecvFile)
 		}
+	}
+}
+
+func TestFileClipboardCancelledHistoryIsNotAcknowledged(t *testing.T) {
+	a, b := newPair(t)
+	b.mu.Lock()
+	b.OnNotice = func(n Notice) error {
+		if n.Kind == NoticeRemote {
+			return context.Canceled
+		}
+		return nil
+	}
+	b.mu.Unlock()
+	sender, raw, results := stagedClipboard(t, a, clipboardFiles(t))
+	if err := b.Board.Write(mustText(t, "keep")); err != nil {
+		t.Fatal(err)
+	}
+	endStagedClipboard(t, sender, raw)
+	if got := fileResult(t, results); got.State != "error" {
+		t.Fatalf("cancelled history acknowledged: %+v", got)
 	}
 }

@@ -24,6 +24,7 @@ const (
 type Notice struct {
 	At             time.Time
 	Kind           string
+	ItemID         string
 	Message        string
 	Item           clip.Item
 	PeerID         string

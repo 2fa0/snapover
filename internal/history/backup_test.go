@@ -303,3 +303,35 @@ func TestBackupValidationDoesNotBuildImageMetadata(t *testing.T) {
 		t.Fatal("validation built discarded metadata")
 	}
 }
+
+func TestEscapedTextBackupRoundTrip(t *testing.T) {
+	for _, char := range []string{"<", "\x01"} {
+		t.Run(fmt.Sprintf("%x", char), func(t *testing.T) {
+			text := strings.Repeat(char, 6<<20)
+			source, err := Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			item, err := clip.FromText(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := source.add(DirLocal, "", item, true, ""); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "pins.zip")
+			if n, parts, err := source.ExportPinnedParts(context.Background(), path); err != nil || n != 1 || parts != 1 {
+				t.Fatal(n, parts, err)
+			}
+			z, err := zip.OpenReader(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer z.Close()
+			_, got, err := readBackupRecord(z.File[1], false)
+			if err != nil || got.Text != text {
+				t.Fatal("text did not round trip", err)
+			}
+		})
+	}
+}

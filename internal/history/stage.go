@@ -1,6 +1,7 @@
 package history
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -76,7 +77,7 @@ func (s *Store) StageImage(id string) (string, error) {
 		return "", ErrOpenedCacheFull
 	}
 	dest := filepath.Join(dir, ulid.MustNew(ulid.Now(), rand.Reader).String()+".png")
-	if err := copyRegularFile(src, dest, 0o600); err != nil {
+	if err := copyRegularFile(context.Background(), src, dest, 0o600, info); err != nil {
 		return "", err
 	}
 	info, err = os.Stat(dest)
@@ -166,7 +167,11 @@ func (s *Store) reapOpened(now time.Time) (int64, error) {
 	return used, nil
 }
 
-func copyRegularFile(src, dest string, mode os.FileMode) error {
+func copyRegularFile(ctx context.Context, src, dest string, mode os.FileMode, expected os.FileInfo) error {
+	changed := errors.New("源文件已改变，请重新复制")
+	matches := func(info os.FileInfo) bool {
+		return info.Mode().IsRegular() && os.SameFile(expected, info) && info.Size() == expected.Size() && info.ModTime().Equal(expected.ModTime())
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -176,14 +181,39 @@ func copyRegularFile(src, dest string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return os.ErrInvalid
+	if !matches(info) {
+		return changed
 	}
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
+	// Bound each read even if another process keeps appending.
+	for remaining := expected.Size(); remaining > 0; {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		n := min(remaining, 1<<20)
+		if _, err = io.CopyN(out, in, n); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = changed
+			}
+			break
+		}
+		remaining -= n
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		info, err = os.Lstat(src)
+		if err == nil && !matches(info) {
+			err = changed
+		}
+	}
+	if err == nil {
+		err = out.Sync()
+	}
 	cerr := out.Close()
 	if err != nil {
 		_ = os.Remove(dest)

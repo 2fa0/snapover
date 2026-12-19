@@ -107,6 +107,13 @@ var icons = struct {
 	byApp map[string][]byte
 }{byApp: make(map[string][]byte)}
 
+func runningAppKey(entry App) string {
+	if entry.ID != "" {
+		return entry.ID
+	}
+	return entry.Name
+}
+
 func running() []App {
 	var list []App
 	onWorker(func() {
@@ -130,10 +137,7 @@ func running() []App {
 			if entry.Name == "" {
 				entry.Name = entry.ID
 			}
-			key := entry.ID
-			if key == "" {
-				key = entry.Name
-			}
+			key := runningAppKey(entry)
 			if key == "" || key == self || seen[key] {
 				continue
 			}
@@ -161,10 +165,7 @@ func describe(path string) (App, error) {
 		}
 		workspace := objc.ID(objc.GetClass("NSWorkspace")).Send(selSharedWorkspace)
 		if workspace != 0 {
-			key := entry.ID
-			if key == "" {
-				key = entry.Name
-			}
+			key := runningAppKey(entry)
 			withPool(func() { entry.Icon = icon(key, workspace.Send(selIconForFile, nsStringWith(path))) })
 		}
 	})

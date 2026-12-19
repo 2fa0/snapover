@@ -2,6 +2,7 @@ package history
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/2fa0/snapover/internal/clip"
 )
@@ -19,53 +21,34 @@ const backupTotalLimit = 1 << 30
 const backupEntryLimit = 100_000
 
 type backupRecord struct {
-	Kind string `json:"kind"`
-	Text string `json:"text,omitempty"`
-	PNG  []byte `json:"png,omitempty"`
-	Note string `json:"note,omitempty"`
+	Kind   string `json:"kind"`
+	Text   string `json:"text,omitempty"`
+	Text64 []byte `json:"text64,omitempty"`
+	PNG    []byte `json:"png,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 // ExportPinned writes a single archive atomically; file references are not portable.
 func (s *Store) ExportPinned(ctx context.Context, path string) (int, error) {
-	return s.exportPinned(ctx, path, s.pinnedEntries())
+	n, _, err := s.writeBackup(ctx, path, backupTotalLimit, backupEntryLimit, false)
+	return n, err
 }
 
-// ExportPinnedParts keeps each part readable by existing importers. Additional
+// ExportPinnedParts writes independently importable archives. Additional
 // filenames are reserved exclusively so another backup is never overwritten.
 func (s *Store) ExportPinnedParts(ctx context.Context, path string) (int, int, error) {
 	return s.exportPinnedParts(ctx, path, backupTotalLimit, backupEntryLimit)
 }
 
 func (s *Store) exportPinnedParts(ctx context.Context, path string, byteLimit, entryLimit int) (int, int, error) {
+	return s.writeBackup(ctx, path, byteLimit, entryLimit, true)
+}
+
+func (s *Store) writeBackup(ctx context.Context, path string, byteLimit, entryLimit int, split bool) (int, int, error) {
+	if entryLimit <= 0 || byteLimit <= 0 {
+		return 0, 0, errors.New("备份分卷上限无效")
+	}
 	entries := s.pinnedEntries()
-	var batches [][]Entry
-	first, total := 0, 0
-	for i, e := range entries {
-		if err := ctx.Err(); err != nil {
-			return 0, 0, err
-		}
-		record, err := s.backupRecord(e)
-		if err != nil {
-			return 0, 0, err
-		}
-		raw, err := json.Marshal(record)
-		if err != nil {
-			return 0, 0, err
-		}
-		if len(raw) > backupRecordLimit || len(raw) > byteLimit {
-			return 0, 0, errors.New("历史内容超过备份记录上限")
-		}
-		if i > first && (i-first >= entryLimit || len(raw) > byteLimit-total) {
-			batches = append(batches, entries[first:i])
-			first, total = i, 0
-		}
-		total += len(raw)
-	}
-	batches = append(batches, entries[first:])
-	if len(batches) == 1 {
-		n, err := s.exportPinned(ctx, path, batches[0])
-		return n, 1, err
-	}
 	var paths []string
 	committed := false
 	defer func() {
@@ -76,21 +59,66 @@ func (s *Store) exportPinnedParts(ctx context.Context, path string, byteLimit, e
 		}
 	}()
 	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	for i, batch := range batches {
+	// Keep at most one encoded record across part boundaries. Each asset
+	// is read exactly once, even when exporting multiple archives.
+	var pending []byte
+	n := 0
+	for {
 		pattern := ".snapover-backup-*"
-		if i > 0 {
-			pattern = fmt.Sprintf("%s-part-%03d-*.zip", stem, i+1)
+		if len(paths) > 0 {
+			if !split {
+				return 0, 0, errors.New("置顶备份超过单卷上限，请分卷导出")
+			}
+			pattern = fmt.Sprintf("%s-part-%03d-*.zip", stem, len(paths)+1)
 		}
 		f, err := os.CreateTemp(filepath.Dir(path), pattern)
 		if err != nil {
 			return 0, 0, err
 		}
 		paths = append(paths, f.Name())
-		if err := f.Close(); err != nil {
+		z := zip.NewWriter(f)
+		header, err := z.Create("snapover-pins-v1")
+		if err == nil {
+			_, err = header.Write([]byte("1\n"))
+		}
+		total := 0
+		for start := n; err == nil && n < len(entries) && n-start < entryLimit; {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			if pending == nil {
+				pending, err = s.encodeBackupRecord(entries[n])
+				if err != nil {
+					break
+				}
+			}
+			if len(pending) > backupRecordLimit || len(pending) > byteLimit {
+				err = errors.New("历史内容超过备份记录上限")
+				break
+			}
+			if len(pending) > byteLimit-total {
+				break
+			}
+			var w io.Writer
+			w, err = z.Create(fmt.Sprintf("%04d.json", n-start))
+			if err == nil {
+				_, err = w.Write(pending)
+			}
+			total += len(pending)
+			pending = nil
+			n++
+		}
+		if err == nil {
+			err = z.Close()
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		if err = errors.Join(err, f.Close()); err != nil {
 			return 0, 0, err
 		}
-		if _, err := s.exportPinned(ctx, f.Name(), batch); err != nil {
-			return 0, 0, err
+		if n == len(entries) {
+			break
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -100,7 +128,7 @@ func (s *Store) exportPinnedParts(ctx context.Context, path string, byteLimit, e
 		return 0, 0, err
 	}
 	committed = true
-	return len(entries), len(batches), nil
+	return n, len(paths), nil
 }
 
 func (s *Store) pinnedEntries() []Entry {
@@ -113,66 +141,50 @@ func (s *Store) pinnedEntries() []Entry {
 	return out
 }
 
-func (s *Store) exportPinned(ctx context.Context, path string, entries []Entry) (int, error) {
-	if len(entries) > backupEntryLimit {
-		return 0, errors.New("备份记录过多，请缩小导出范围")
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".snapover-backup-*")
+func (s *Store) encodeBackupRecord(e Entry) ([]byte, error) {
+	record, err := s.backupRecord(e)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if err := f.Chmod(0600); err != nil {
-		return 0, err
-	}
-	z := zip.NewWriter(f)
-	header, err := z.Create("snapover-pins-v1")
-	if err != nil {
-		return 0, err
-	}
-	if _, err = header.Write([]byte("1\n")); err != nil {
-		return 0, err
-	}
-	n, total := 0, 0
-	for _, e := range entries {
-		if err := ctx.Err(); err != nil {
-			return n, err
-		}
-		record, err := s.backupRecord(e)
+	// Avoid HTML escaping for plain text. Only use the optional byte field
+	// when the escaped JSON string would exceed the old record limit.
+	// Six bytes per escaped byte is the JSON worst case. Reserve room for
+	// the record keys and the bounded note before skipping the size scan.
+	if len(record.Text) > (backupRecordLimit-4096)/6 {
+		text := record.Text
+		record.Text = ""
+		meta, err := json.Marshal(record)
 		if err != nil {
-			return n, err
+			return nil, err
 		}
-		raw, err := json.Marshal(record)
-		if err != nil {
-			return n, err
+		size := len(meta) + len(`,"text":""`) + len(text)
+		for _, r := range text {
+			switch r {
+			case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+				size++
+			case '\u2028', '\u2029':
+				size += 3
+			default:
+				if r < 32 {
+					size += 5
+				}
+			}
 		}
-		total += len(raw)
-		if len(raw) > backupRecordLimit || total > backupTotalLimit {
-			return n, errors.New("置顶备份超过 1 GiB 上限，请分批整理后再导出")
+		if size > backupRecordLimit {
+			record.Text64 = []byte(text)
+		} else {
+			record.Text = text
 		}
-		w, err := z.Create(fmt.Sprintf("%04d.json", n))
-		if err != nil {
-			return n, err
-		}
-		if _, err = w.Write(raw); err != nil {
-			return n, err
-		}
-		n++
 	}
-	if err = z.Close(); err != nil {
-		return n, err
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(record); err != nil {
+		return nil, err
 	}
-	if err = f.Sync(); err != nil {
-		return n, err
-	}
-	if err = f.Close(); err != nil {
-		return n, err
-	}
-	return n, os.Rename(f.Name(), path)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-// Read encoded bodies directly: exporting an image never needs its pixels.
 func (s *Store) backupRecord(e Entry) (backupRecord, error) {
 	record := backupRecord{Kind: e.Kind, Note: e.Note, Text: e.Text}
 	var path string
@@ -230,6 +242,13 @@ func readBackupRecord(f *zip.File, prepare bool) (backupRecord, clip.Item, error
 	}
 	if err := json.Unmarshal(raw, &record); err != nil {
 		return record, clip.Item{}, err
+	}
+	if record.Text64 != nil {
+		if record.Kind != string(clip.KindText) || record.Text != "" || len(record.Text64) > clip.MaxTextBytes || !utf8.Valid(record.Text64) {
+			return record, clip.Item{}, errors.New("备份文本无效")
+		}
+		record.Text = string(record.Text64)
+		record.Text64 = nil
 	}
 	var item clip.Item
 	switch record.Kind {

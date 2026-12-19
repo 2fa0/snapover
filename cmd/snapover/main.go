@@ -100,6 +100,7 @@ func main() {
 	removedLogs := crashlog.Maintain(dataDir)
 	crashPath, crashErr := crashlog.Install(dataDir)
 	log = newLogger(dataDir, level)
+	slog.SetDefault(log)
 	if removedLogs > 0 {
 		log.Info("已清理过期日志", "removed", removedLogs)
 	}

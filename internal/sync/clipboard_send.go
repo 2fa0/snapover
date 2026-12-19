@@ -65,7 +65,7 @@ func (e *Engine) SendClipboard(ctx context.Context, peerID string, item clip.Ite
 			}
 			return errors.New("对端未确认写入剪贴板")
 		}
-		e.notify(Notice{Kind: NoticeLocal, Item: item, Message: "已发送到对端剪贴板"})
+		e.notify(Notice{Kind: NoticeLocal, Item: item, ItemID: id, ClipboardState: "complete"})
 		return nil
 	case <-s.done:
 		return errors.New("连接已断开，未收到对端确认，请检查对端剪贴板")

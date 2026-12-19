@@ -520,3 +520,91 @@ func TestPinnedFilesPreserveRevealPathRemoveSnapshotOnUnpinAndEnforceBudget(t *t
 		t.Fatalf("failed pin left snapshot dir: %v", err)
 	}
 }
+
+func TestSnapshotRejectsChangedSource(t *testing.T) {
+	for _, body := range []string{"short", "much longer than original"} {
+		t.Run(body, func(t *testing.T) {
+			dir := t.TempDir()
+			src := writeHistoryFile(t, dir, "source", "original")
+			dst := filepath.Join(dir, "snapshot")
+			expected, err := os.Stat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := &pausedFileContext{Context: context.Background(), started: make(chan struct{}), release: make(chan struct{})}
+			done := make(chan error, 1)
+			go func() { done <- copyRegularFile(ctx, src, dst, 0600, expected) }()
+			select {
+			case <-ctx.started:
+			case err := <-done:
+				t.Fatalf("copy did not start: %v", err)
+			}
+			err = os.WriteFile(src, []byte(body), 0600)
+			close(ctx.release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err == nil {
+				t.Fatal("changed snapshot accepted")
+			}
+			if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("partial copy left behind", err)
+			}
+		})
+	}
+}
+
+func TestCancelledPinAndFailedUnpinPreserveHistory(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := writeHistoryFile(t, t.TempDir(), "file.txt", "keep")
+	e, err := s.AddFiles(context.Background(), DirLocal, "", fileItem(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.SetPinnedContext(ctx, e.ID, true); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := s.SetPinned(e.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	old := syncFileData
+	syncFileData = func(*os.File) error { return errors.New("sync failed") }
+	defer func() { syncFileData = old }()
+	if err := s.SetPinned(e.ID, false); err == nil {
+		t.Fatal("unpin succeeded without durable log")
+	}
+	reopened, err := Open(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, store := range []*Store{s, reopened} {
+		entry := store.List()[0]
+		if !entry.Pinned || len(entry.PinFiles) != 1 {
+			t.Fatal("lost pin after failed unpin")
+		}
+		if data, err := os.ReadFile(entry.PinFiles[0]); err != nil || string(data) != "keep" {
+			t.Fatal("snapshot removed", err)
+		}
+	}
+}
+
+func TestDirectorySnapshotStopsAtEntryBudget(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 140; i++ {
+		writeHistoryFile(t, dir, fmt.Sprint(i), "x")
+	}
+	budget := &pinCopyBudget{ctx: context.Background(), remaining: 140, entries: filetransfer.MaxBundleEntries - 130}
+	dst := t.TempDir()
+	if err := copyDirTree(dir, dst, 1, budget); err == nil {
+		t.Fatal("accepted oversized directory")
+	}
+	entries, err := os.ReadDir(dst)
+	if err != nil || len(entries) != 130 {
+		t.Fatal(len(entries), err)
+	}
+}

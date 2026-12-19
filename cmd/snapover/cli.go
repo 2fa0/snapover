@@ -24,7 +24,10 @@ func (a *app) handleCLI(ctx context.Context, request control.Request, progress f
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if a.standalone {
+	a.standaloneMu.Lock()
+	standalone := a.standalone
+	a.standaloneMu.Unlock()
+	if standalone {
 		return "", errors.New("单机模式已开启，没有可发送的设备")
 	}
 	link, online := a.engine.Link()

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/2fa0/snapover/internal/control"
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo/ui"
@@ -97,5 +98,24 @@ func TestStandaloneFileRequestIsRejected(t *testing.T) {
 	a.handleFileRequest([]string{filepath.Join(t.TempDir(), "demo.txt")}, false)
 	if a.statusError == "" {
 		t.Fatal("standalone silently accepted a file request")
+	}
+}
+
+func TestCLIReadDuringStandaloneSwitch(t *testing.T) {
+	a := interfaceTestApp(t)
+	start := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for i := 0; i < 100; i++ {
+			_, _ = a.handleCLI(context.Background(), control.Request{}, nil)
+		}
+	}()
+	close(start)
+	a.setStandalone(true)
+	<-done
+	if _, err := a.handleCLI(context.Background(), control.Request{}, nil); err == nil || err.Error() != "单机模式已开启，没有可发送的设备" {
+		t.Fatal(err)
 	}
 }

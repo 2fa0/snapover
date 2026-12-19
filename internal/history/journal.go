@@ -89,7 +89,7 @@ func (s *Store) persistLocked(change historyChange) error {
 		}
 	}
 	// File removal must not start until the drop can survive power loss.
-	if !durable && len(change.Drop) > 0 {
+	if !durable && (len(change.Drop) > 0 || (change.Op == "pin" && !change.Pinned)) {
 		if err := syncFileData(f); err != nil || !dirDurable(s.dir) {
 			if err == nil {
 				err = errors.New("历史目录未能持久化")

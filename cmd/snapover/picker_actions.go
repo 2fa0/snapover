@@ -255,7 +255,7 @@ func (a *app) performPickerAction(id, action string) {
 			}
 			a.pickFlash = "正在处理历史…"
 			if action == "pin" {
-				a.startHistoryMutation(func() error { return a.hist.SetPinned(id, !entry.Pinned) }, "已更新置顶", false)
+				a.startHistoryMutation(func() error { return a.setPinned(id, !entry.Pinned) }, "已更新置顶", false)
 			} else {
 				a.startHistoryMutation(func() error { return a.hist.Delete(id) }, "已删除", false)
 			}
@@ -341,7 +341,7 @@ func (a *app) historyEntryMenu(m *ui.Menu, entry history.Entry) {
 		label = a.tr("取消置顶")
 	}
 	if m.Item(label).Disabled(a.historyCleanupPending != nil).Chosen() {
-		a.startHistoryMutation(func() error { return a.hist.SetPinned(entry.ID, !entry.Pinned) }, "已更新置顶", false)
+		a.startHistoryMutation(func() error { return a.setPinned(entry.ID, !entry.Pinned) }, "已更新置顶", false)
 	}
 	if entry.Pinned {
 		noteItem := "设置备注…"

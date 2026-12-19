@@ -155,6 +155,7 @@ func (s *Session) reportFileClipboard(item queuedItem, name, state string, done,
 	if s.onFile != nil {
 		s.onFile(Notice{
 			Kind:          NoticeFile,
+			ItemID:        item.id,
 			FileClipboard: true,
 			FileSending:   true,
 			FileName:      name,
@@ -169,14 +170,8 @@ func (s *Session) reportFileClipboard(item queuedItem, name, state string, done,
 	}
 	ack := wire.Ack{ItemID: item.id, Message: message}
 	switch state {
-	case "complete":
-		ack.State = "complete"
-	case "history":
-		ack.State = "history"
-	case "error":
-		ack.State = "error"
-	case "cancelled":
-		ack.State = "cancelled"
+	case "complete", "history", "error", "cancelled":
+		ack.State = state
 	default:
 		ack.State = "sending"
 	}

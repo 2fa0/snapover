@@ -347,11 +347,12 @@ func HasFileSnapshot(entry Entry) bool {
 const maxPinDirectoryDepth = 64
 
 type pinCopyBudget struct {
+	ctx       context.Context
 	remaining int64
 	entries   int
 }
 
-func (s *Store) snapshotPinnedFiles(id string, paths []string, maxBytes int64) ([]string, error) {
+func (s *Store) snapshotPinnedFiles(ctx context.Context, id string, paths []string, maxBytes int64) ([]string, error) {
 	if !pathsAvailable(paths) {
 		return nil, ErrFilesUnavailable
 	}
@@ -368,7 +369,7 @@ func (s *Store) snapshotPinnedFiles(id string, paths []string, maxBytes int64) (
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return nil, err
 	}
-	budget := &pinCopyBudget{remaining: maxBytes}
+	budget := &pinCopyBudget{ctx: ctx, remaining: maxBytes}
 	out := make([]string, 0, len(paths))
 	used := map[string]bool{}
 	for _, p := range paths {
@@ -389,6 +390,9 @@ func (s *Store) snapshotPinnedFiles(id string, paths []string, maxBytes int64) (
 }
 
 func copyFileTree(src, dst string, depth int, budget *pinCopyBudget) error {
+	if err := budget.ctx.Err(); err != nil {
+		return err
+	}
 	if depth > maxPinDirectoryDepth {
 		return errors.New("文件夹层级超过 64 层")
 	}
@@ -410,23 +414,33 @@ func copyFileTree(src, dst string, depth int, budget *pinCopyBudget) error {
 		return errors.New("历史容量不足，未保存本条内容，请提高上限或清理置顶记录")
 	}
 	budget.remaining -= info.Size()
-	return copyRegularFile(src, dst, 0o600|info.Mode().Perm()&0o100)
+	return copyRegularFile(budget.ctx, src, dst, 0o600|info.Mode().Perm()&0o100, info)
 }
 
 func copyDirTree(src, dst string, depth int, budget *pinCopyBudget) error {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(src)
+	dir, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		from := filepath.Join(src, entry.Name())
-		to := filepath.Join(dst, entry.Name())
-		if err := copyFileTree(from, to, depth+1, budget); err != nil {
+	defer dir.Close()
+	for {
+		if err := budget.ctx.Err(); err != nil {
 			return err
 		}
+		entries, err := dir.ReadDir(min(128, filetransfer.MaxBundleEntries-budget.entries+1))
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := copyFileTree(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), depth+1, budget); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
 }

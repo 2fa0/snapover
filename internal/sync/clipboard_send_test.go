@@ -14,6 +14,14 @@ import (
 
 func TestSendClipboardConfirmsWithoutChangingLocalBoard(t *testing.T) {
 	a, b := newPair(t)
+	a.mu.Lock()
+	a.OnNotice = func(n Notice) error {
+		if n.Kind == NoticeLocal && (n.ClipboardState != "complete" || n.Message != "" || n.ItemID == "") {
+			t.Errorf("CLI success missing explicit result: %q %q", n.ClipboardState, n.Message)
+		}
+		return nil
+	}
+	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	for _, item := range []clip.Item{mustText(t, "CLI\r\n文字\n"), mustPNG(t)} {

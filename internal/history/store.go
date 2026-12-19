@@ -449,6 +449,11 @@ func (s *Store) otherPinnedBytesLocked(excludeID string) (int64, error) {
 
 // SetPinned keeps an item out of age and count cleanup.
 func (s *Store) SetPinned(id string, on bool) error {
+	return s.SetPinnedContext(context.Background(), id, on)
+}
+
+// SetPinnedContext allows shutdown to interrupt a large file snapshot.
+func (s *Store) SetPinnedContext(ctx context.Context, id string, on bool) error {
 	if err := s.errDisabled(); err != nil {
 		return err
 	}
@@ -476,7 +481,7 @@ func (s *Store) SetPinned(id string, on bool) error {
 			return budgetErr
 		}
 		if entry.Kind == string(clip.KindFiles) && !HasFileSnapshot(entry) {
-			copied, err := s.snapshotPinnedFiles(id, ActiveFilePaths(entry), budget)
+			copied, err := s.snapshotPinnedFiles(ctx, id, ActiveFilePaths(entry), budget)
 			if err != nil {
 				return err
 			}
@@ -553,7 +558,7 @@ func (s *Store) SetPinned(id string, on bool) error {
 			return err
 		}
 		if !on && hadSnapshot {
-			_ = os.RemoveAll(s.pinFilesDir(id))
+			return os.RemoveAll(s.pinFilesDir(id))
 		}
 		if len(drop) > 0 {
 			return s.removeFiles(drop)

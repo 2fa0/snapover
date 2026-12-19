@@ -229,7 +229,9 @@ reworked; the history-layer implementation is kept.
 - A file entry shows whether it is still usable. Pinning a file copies its
   contents into `history/pinned-files/` within the history capacity and entry
   limits, so it stays pasteable after the source is deleted, and the copy is
-  removed when unpinned; unpinned entries keep only the path.
+  removed when unpinned. Unpinned entries keep only the path. If Snapover
+  detects a source file change during copying, it cancels pinning. Wait for
+  the file to finish saving before trying again.
 
 ## Quick history
 

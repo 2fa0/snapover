@@ -16,6 +16,7 @@ func TestSmallFileTransferStaysQuiet(t *testing.T) {
 	a.apply(clipsync.Notice{
 		Kind:          clipsync.NoticeFile,
 		FileClipboard: true,
+		FileSending:   true,
 		FileState:     phaseSending,
 		FileName:      "note.txt",
 		FileDone:      1200,
@@ -28,7 +29,7 @@ func TestSmallFileTransferStaysQuiet(t *testing.T) {
 	if tt.HasText("正在同步 note.txt") || tt.HasText("文件同步进度") {
 		t.Fatal("small transfer appeared in the sidebar")
 	}
-	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileState: phaseComplete, FileName: "note.txt", FileDone: 4000, FileTotal: 4000}, nil)
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileSending: true, FileState: phaseComplete, FileName: "note.txt", FileDone: 4000, FileTotal: 4000}, nil)
 	if _, ok := a.transferStatusText(); ok || a.flash != "" {
 		t.Fatalf("small success was noisy: transfer=%+v flash=%q", a.transfer, a.flash)
 	}
@@ -40,6 +41,7 @@ func TestLargeFileTransferShowsProgressUntilPasteable(t *testing.T) {
 	a.apply(clipsync.Notice{
 		Kind:          clipsync.NoticeFile,
 		FileClipboard: true,
+		FileSending:   true,
 		FileState:     phaseSending,
 		FileName:      "movie.mp4",
 		FileDone:      10 << 20,
@@ -58,12 +60,12 @@ func TestLargeFileTransferShowsProgressUntilPasteable(t *testing.T) {
 	if !tt.HasText("正在同步 movie.mp4…") || !tt.HasText("文件同步进度") {
 		t.Fatal("large transfer missing from sidebar")
 	}
-	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileState: phaseWaiting, FileName: "movie.mp4", FileDone: 40 << 20, FileTotal: 40 << 20}, nil)
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileSending: true, FileState: phaseWaiting, FileName: "movie.mp4", FileDone: 40 << 20, FileTotal: 40 << 20}, nil)
 	label, ok = a.transferStatusText()
 	if !ok || label != "对方处理中…" {
 		t.Fatalf("waiting at full progress still looks finished: %q", label)
 	}
-	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileState: phaseComplete, FileName: "movie.mp4", FileDone: 40 << 20, FileTotal: 40 << 20}, nil)
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileSending: true, FileState: phaseComplete, FileName: "movie.mp4", FileDone: 40 << 20, FileTotal: 40 << 20}, nil)
 	label, ok = a.transferStatusText()
 	if !ok || label != "对方已可粘贴 movie.mp4" {
 		t.Fatalf("completion label: %q", label)
@@ -83,6 +85,7 @@ func TestSlowSmallFileBecomesGlanceable(t *testing.T) {
 	a.apply(clipsync.Notice{
 		Kind:          clipsync.NoticeFile,
 		FileClipboard: true,
+		FileSending:   true,
 		FileState:     phasePacking,
 		FileName:      "bundle.zip",
 		FileTotal:     3 << 20,
@@ -101,14 +104,16 @@ func TestCancelledFileTransferClearsQuietly(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.status = "已连接"
 	a.apply(clipsync.Notice{
+		ItemID:        "sending",
 		Kind:          clipsync.NoticeFile,
 		FileClipboard: true,
+		FileSending:   true,
 		FileState:     phaseSending,
 		FileName:      "movie.mp4",
 		FileDone:      10 << 20,
 		FileTotal:     40 << 20,
 	}, nil)
-	a.apply(clipsync.Notice{Kind: clipsync.NoticeSync, ClipboardState: "cancelled"}, nil)
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeSync, ItemID: "sending", ClipboardState: "cancelled"}, nil)
 	if a.transfer.phase != "" || a.flash != "" || a.syncFailure != "" || a.displayStatus() != "已连接" {
 		t.Fatalf("cancel left UI dirty: transfer=%+v flash=%q status=%q", a.transfer, a.flash, a.displayStatus())
 	}
@@ -193,5 +198,36 @@ func TestFileClipboardHistoryOnlyUsesDoneToneAndNoSendErrorPrefix(t *testing.T) 
 	}, nil)
 	if receiver.syncFailure != "磁盘空间不足" {
 		t.Fatalf("receiver file error should not have send prefix: %q", receiver.syncFailure)
+	}
+}
+
+func TestConcurrentClipboardTransfersKeepTheirOwnResults(t *testing.T) {
+	a := interfaceTestApp(t)
+	send := clipsync.Notice{Kind: clipsync.NoticeFile, FileSending: true, FileClipboard: true, FileState: phaseSending, ItemID: "out", FileName: "send", FileTotal: 50 << 20}
+	recv := clipsync.Notice{Kind: clipsync.NoticeFile, FileClipboard: true, FileState: phaseReceiving, ItemID: "in", FileName: "receive", FileTotal: 40 << 20}
+	a.apply(send, nil)
+	a.apply(recv, nil)
+	for _, state := range []string{"complete", "cancelled", "history"} {
+		a.apply(clipsync.Notice{Kind: clipsync.NoticeSync, ItemID: "text", ClipboardState: state}, nil)
+		if a.transfer.itemID != "out" || a.transfer.phase != phaseSending {
+			t.Fatal("unrelated ACK changed file progress", state)
+		}
+	}
+	stale := send
+	stale.ItemID = "old"
+	stale.FileState = phaseComplete
+	a.apply(stale, nil)
+	if a.transfer.phase != phaseSending {
+		t.Fatal("stale completion accepted")
+	}
+	send.FileState = phaseComplete
+	a.apply(send, nil)
+	if a.transfer.itemID != "in" || a.transfer.kind != transferClipboardReceive || a.transfer.phase != phaseReceiving {
+		t.Fatalf("lost receive: %+v", a.transfer)
+	}
+	recv.FileState = phaseHistory
+	a.apply(recv, nil)
+	if a.transfer.label() != "已存入历史，未覆盖剪贴板" {
+		t.Fatal(a.transfer.label())
 	}
 }

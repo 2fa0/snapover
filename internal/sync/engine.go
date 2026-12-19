@@ -703,7 +703,7 @@ func (e *Engine) attachPeer(ctx context.Context, conn *tls.Conn, weDialed bool, 
 		if result.State != "sending" && result.State != "cancelled" {
 			e.Log.Info("对端剪贴板处理结果", "item", result.ItemID, "state", result.State, "message", result.Message)
 		}
-		e.notify(Notice{Kind: NoticeSync, Message: result.Message, PeerID: peer.id, PeerName: hello.Name, ClipboardState: result.State, SessionID: sess.sessionID})
+		e.notify(Notice{Kind: NoticeSync, ItemID: result.ItemID, Message: result.Message, PeerID: peer.id, PeerName: hello.Name, ClipboardState: result.State, SessionID: sess.sessionID})
 	}
 	for _, cap := range hello.Capabilities {
 		if cap == wire.FileResumeCapability {

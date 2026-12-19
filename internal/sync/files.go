@@ -260,11 +260,16 @@ func (s *Session) sendFileMode(ctx context.Context, path string, progress func(i
 	if err != nil {
 		return "", err
 	}
-	id := ulid.Make().String()
 	control, _ := ctx.Value(fileControlKey{}).(*FileControl)
 	resumable := clipboard == nil && control != nil && s.fileResumeSupported
-	if resumable {
+	var id string
+	switch {
+	case resumable:
 		id = control.id
+	case clipboard != nil && clipboard.id != "":
+		id = clipboard.id
+	default:
+		id = ulid.Make().String()
 	}
 	begin := wire.FileBegin{ItemID: id, Name: name, TotalSize: info.Size(), Resumable: resumable}
 	if clipboard != nil {
@@ -514,7 +519,7 @@ func (s *Session) fileNotice(f *fileReceive, state, path, message string) {
 	if s.onFile == nil || f == nil || f.file == nil {
 		return
 	}
-	s.onFile(Notice{Kind: NoticeFile, FileName: f.name, FileState: state, FilePath: path, FileDone: f.file.Written, FileTotal: f.file.Size, Message: message, FileClipboard: f.clipboard != nil})
+	s.onFile(Notice{Kind: NoticeFile, ItemID: f.id, FileName: f.name, FileState: state, FilePath: path, FileDone: f.file.Written, FileTotal: f.file.Size, Message: message, FileClipboard: f.clipboard != nil})
 }
 
 func (s *Session) rejectFile(id, message string) {

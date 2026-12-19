@@ -74,9 +74,8 @@ func TestTailscaleOnlyPeerAndFailedAddressWrites(t *testing.T) {
 	if p.LANAddress() != "" || len(p.Endpoints(false)) != 0 || len(p.Endpoints(true)) != 1 {
 		t.Fatalf("invented LAN address: %+v", p)
 	}
-	if err := os.Mkdir(s.path+".tmp", 0700); err != nil {
-		t.Fatal(err)
-	}
+	originalPath := s.path
+	s.path = t.TempDir()
 	ep.Addr = "100.65.1.99:47821"
 	if _, err := s.AllowEndpoint("device", "aabb", "changed", "", ep); err == nil {
 		t.Fatal("expected write failure")
@@ -87,9 +86,7 @@ func TestTailscaleOnlyPeerAndFailedAddressWrites(t *testing.T) {
 	if got, _ := s.Get("device"); !reflect.DeepEqual(got, p) {
 		t.Fatal("failed save changed memory")
 	}
-	if err := os.Remove(s.path + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	s.path = originalPath
 	if err := s.RemoveTailscaleAddress("device"); err != nil {
 		t.Fatal(err)
 	}

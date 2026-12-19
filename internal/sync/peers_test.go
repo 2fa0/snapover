@@ -2,7 +2,6 @@ package sync
 
 import (
 	"errors"
-	"os"
 	"testing"
 )
 
@@ -61,11 +60,9 @@ func TestFailedTrustWritesDoNotChangeMemory(t *testing.T) {
 	if _, err := s.Allow("existing", "aabb", "original", "macos", "old"); err != nil {
 		t.Fatal(err)
 	}
-	// An unwritable temporary-file destination forces the same failure on
+	// A directory at the destination forces the same failure on
 	// every mutation without depending on platform permission semantics.
-	if err := os.Mkdir(s.path+".tmp", 0700); err != nil {
-		t.Fatal(err)
-	}
+	s.path = t.TempDir()
 	if _, err := s.Allow("new", "ccdd", "new", "windows", "new"); err == nil {
 		t.Fatal("expected save failure")
 	}

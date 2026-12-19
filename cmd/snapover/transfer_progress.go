@@ -34,6 +34,7 @@ const (
 )
 
 type transferProgress struct {
+	itemID    string
 	kind      string
 	phase     string
 	name      string
@@ -144,33 +145,20 @@ func (t transferProgress) glanceable(now time.Time) bool {
 	return !t.started.IsZero() && now.Sub(t.started) >= transferGlanceAfter
 }
 
-func transferKindOf(n clipsync.Notice, current string) string {
-	if !n.FileClipboard {
-		return transferFileReceive
+func (t transferProgress) active() bool {
+	switch t.phase {
+	case "", phaseComplete, phaseError, phaseHistory:
+		return false
 	}
-	if n.FileSending {
-		return transferClipboardSend
-	}
-	switch n.FileState {
-	case phasePacking, phaseSending, phaseWaiting:
-		return transferClipboardSend
-	case phaseReceiving, phaseUnpacking:
-		return transferClipboardReceive
-	case phaseComplete, phaseHistory, phaseError:
-		if current == transferClipboardSend || current == transferClipboardReceive {
-			return current
-		}
-		return transferClipboardReceive
-	default:
-		return current
-	}
+	return true
 }
 
-func (a *app) beginOrUpdateTransfer(kind, phase, name string, done, total int64, message string) {
-	same := a.transfer.kind == kind && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError
+func (a *app) beginOrUpdateTransfer(id, kind, phase, name string, done, total int64, message string) {
+	same := a.transfer.itemID == id && a.transfer.kind == kind && a.transfer.active()
 	if !same {
 		a.transfer = transferProgress{
 			kind:    kind,
+			itemID:  id,
 			name:    name,
 			started: time.Now(),
 			gen:     a.transfer.gen + 1,
@@ -260,43 +248,64 @@ func (a *app) clearTransfer() {
 		return
 	}
 	gen := a.transfer.gen
-	a.transfer = transferProgress{gen: gen}
+	a.transfer = a.otherTransfer
+	a.otherTransfer = transferProgress{}
+	a.transfer.gen = gen + 1
+	if a.transfer.active() {
+		a.transfer.glanced = a.transfer.glanceable(time.Now())
+		a.armTransferTimers()
+	}
 	a.syncTransferHUD()
 	a.refreshTray()
 }
 
+func (a *app) cancelFileTransfer(kind, id string) {
+	if a.otherTransfer.kind == kind && a.otherTransfer.itemID == id {
+		a.otherTransfer = transferProgress{}
+	}
+	if a.transfer.kind == kind && a.transfer.itemID == id && a.transfer.active() {
+		a.clearTransfer()
+	}
+}
+
 func (a *app) applyFileTransfer(n clipsync.Notice) {
+	kind := transferClipboardReceive
+	if n.FileSending {
+		kind = transferClipboardSend
+	}
 	switch n.FileState {
 	case "cancelled":
-		a.clearTransfer()
+		a.cancelFileTransfer(kind, n.ItemID)
 		return
-	case phasePacking, phaseSending, phaseWaiting, phaseReceiving, phaseUnpacking, phaseComplete, phaseHistory, phaseError:
+	case phaseComplete, phaseHistory, phaseError:
+		// Text/image ACKs and events for a superseded file cannot finish this task.
+		if a.otherTransfer.active() && a.otherTransfer.kind == kind && a.otherTransfer.itemID == n.ItemID {
+			a.otherTransfer = transferProgress{}
+			return
+		}
+		if a.transfer.active() && (a.transfer.kind != kind || a.transfer.itemID != n.ItemID) {
+			return
+		}
+	case phasePacking, phaseSending, phaseWaiting, phaseReceiving, phaseUnpacking:
+		// One transfer per direction can be active. Keep the first in the HUD.
+		if a.transfer.active() && a.transfer.kind != kind {
+			t := &a.otherTransfer
+			if t.itemID != n.ItemID || !t.active() {
+				*t = transferProgress{itemID: n.ItemID, kind: kind, started: time.Now()}
+			}
+			t.phase, t.name, t.done, t.total = n.FileState, n.FileName, n.FileDone, n.FileTotal
+			return
+		}
 	default:
 		return
 	}
-	kind := transferKindOf(n, a.transfer.kind)
-	if kind == "" {
-		return
+	message := ""
+	if n.FileState == phaseError {
+		message = n.Message
 	}
-	message := n.Message
-	if n.FileState != phaseError {
-		message = ""
-	}
-	a.beginOrUpdateTransfer(kind, n.FileState, n.FileName, n.FileDone, n.FileTotal, message)
-}
-
-func (a *app) applyClipboardTransfer(n clipsync.Notice) {
-	switch n.ClipboardState {
-	case "cancelled":
+	a.beginOrUpdateTransfer(n.ItemID, kind, n.FileState, n.FileName, n.FileDone, n.FileTotal, message)
+	if !a.transfer.active() && a.otherTransfer.active() {
 		a.clearTransfer()
-	case "complete":
-		if a.transfer.kind == transferClipboardSend && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError {
-			a.beginOrUpdateTransfer(transferClipboardSend, phaseComplete, a.transfer.name, a.transfer.done, a.transfer.total, "")
-		}
-	case "history":
-		if a.transfer.kind == transferClipboardSend && a.transfer.phase != "" && a.transfer.phase != phaseComplete && a.transfer.phase != phaseHistory && a.transfer.phase != phaseError {
-			a.beginOrUpdateTransfer(transferClipboardSend, phaseHistory, a.transfer.name, a.transfer.done, a.transfer.total, "")
-		}
 	}
 }
 

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"github.com/2fa0/snapover/internal/clip"
 	clipsync "github.com/2fa0/snapover/internal/sync"
 )
 
@@ -42,5 +45,29 @@ func TestClipboardSuccessClearsOnlySyncFailureAndIgnoresOldSession(t *testing.T)
 	a.apply(failure, nil)
 	if a.syncStatus != before || a.syncFailure != "" {
 		t.Fatal("old session overwrote current status")
+	}
+}
+
+func TestRemoteFileSaveCancellationPropagates(t *testing.T) {
+	a := interfaceTestApp(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	a.root = ctx
+	cancel()
+	item, err := clip.FromFiles([]string{t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.onNotice(clipsync.Notice{Kind: clipsync.NoticeRemote, Item: item})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("remote cancellation: %v", err)
+	}
+}
+
+func TestCLISuccessClearsFailure(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.setSyncStage("没发出")
+	a.apply(clipsync.Notice{Kind: clipsync.NoticeLocal, ClipboardState: "complete"}, nil)
+	if a.syncFailure != "" || a.flash != "" {
+		t.Fatal(a.syncFailure, a.flash)
 	}
 }

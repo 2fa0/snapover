@@ -93,7 +93,9 @@ func (a *app) setStandalone(on bool) {
 		a.reportStatusError("保存设置失败，单机模式未切换，请检查数据目录权限后重试")
 		return
 	}
+	a.standaloneMu.Lock()
 	a.standalone = on
+	a.standaloneMu.Unlock()
 	if on {
 		a.stopNetwork()
 		a.status = "单机模式已开启"

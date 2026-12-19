@@ -17,9 +17,7 @@ func TestRunningAppsHaveUsableNames(t *testing.T) {
 		t.Skip("no app is running with a user interface")
 	}
 	for _, entry := range list {
-		if entry.ID == "" {
-			t.Fatalf("%q has no identifier", entry.Name)
-		}
+		// A regular process without a bundle identifier is keyed by name.
 		if entry.Name == "" {
 			t.Fatalf("%s has no name", entry.ID)
 		}
@@ -38,5 +36,16 @@ func TestPrintableDropsControlCharacters(t *testing.T) {
 	}
 	if got := printable("访达"); got != "访达" {
 		t.Fatalf("printable changed a name: %q", got)
+	}
+}
+
+func TestRunningAppKeyFallsBackToName(t *testing.T) {
+	app := App{Name: "demo-app", ID: "com.example.demo"}
+	if runningAppKey(app) != app.ID {
+		t.Fatal("bundle identifier ignored")
+	}
+	app.ID = ""
+	if runningAppKey(app) != app.Name {
+		t.Fatal("missing name fallback")
 	}
 }
