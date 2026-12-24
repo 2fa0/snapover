@@ -51,6 +51,74 @@ signed with the new public key.
 
 Generate one with `go tool mygo keygen -o ~/.config/snapover/update-keys`.
 
+## Fixed self-signed macOS signing certificate
+
+Without an Apple Developer ID ($99/year), the default ad-hoc signature pins the
+Designated Requirement to the binary hash (`cdhash`), so macOS resets
+Accessibility permission on every rebuild or update. Signing with the same
+neutral self-signed code-signing certificate pins it to the bundle ID and
+certificate leaf hash instead, without embedding personal names or emails in a
+public release (a free `Apple Development` certificate exposes your identity in
+`Authority`).
+
+Create a 10-year neutral self-signed certificate once and keep the `.p12`
+backup out of the repository (store it in a password manager alongside
+`mygo-update.key`; losing it forces users to re-grant Accessibility once):
+
+```sh
+cert_dir="$HOME/.config/snapover/macos-signing"
+mkdir -p "$cert_dir" && chmod 700 "$cert_dir"
+cat >"$cert_dir/cert.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = v3
+prompt = no
+[dn]
+CN = Snapover Code Signing
+[v3]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+EOF
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -keyout "$cert_dir/key.pem" -out "$cert_dir/cert.pem" -config "$cert_dir/cert.cnf"
+openssl pkcs12 -export -out "$cert_dir/snapover-signing.p12" \
+  -inkey "$cert_dir/key.pem" -in "$cert_dir/cert.pem"
+chmod 600 "$cert_dir/key.pem" "$cert_dir/snapover-signing.p12"
+```
+
+Import it into your login keychain (or a dedicated `.keychain-db`):
+
+```sh
+security import "$cert_dir/snapover-signing.p12" -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+```
+
+Pass the certificate common name or SHA-1 fingerprint when packaging (both
+`build.command` and `build-dev.command` read it):
+
+```sh
+SNAPOVER_MACOS_SIGN_IDENTITY="Snapover Code Signing" ./build.command
+```
+
+Optionally set `SNAPOVER_MACOS_KEYCHAIN` for a non-default keychain path. When
+`SNAPOVER_MACOS_SIGN_IDENTITY` is unset, builds keep using ad-hoc signing so
+contributors without the certificate are unaffected.
+
+Under the hood, the script injects `macos.signCommand` into a temporary copy of
+`mygo.json` (signing nested Mach-O files under `Contents/Resources` first, then
+the `.app` with `--timestamp=none`, followed by
+`codesign --verify --deep --strict`), avoiding the `--timestamp` and
+`--options runtime` flags that MyGo adds by default for non-ad-hoc identities.
+At the end of the build it prints the `designated` requirement for both macOS
+architectures so you can confirm it shows
+`identifier "app.snapover.desktop" and certificate leaf = H"..."` rather than
+`cdhash`.
+
+Limits: a self-signed certificate does not replace Apple notarization, so new
+users still see Gatekeeper on first download. Users moving from an old ad-hoc
+build to the signed build re-grant Accessibility once; subsequent updates signed
+with the same certificate keep it.
+
 ## Building one platform
 
 macOS (universal `.app` + `.dmg`):

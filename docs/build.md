@@ -35,6 +35,52 @@
 
 生成一次：`go tool mygo keygen -o ~/.config/snapover/update-keys`。
 
+## macOS 固定自签名证书
+
+没有 Apple Developer ID（$99/年）时，默认的 ad-hoc 签名会把 Designated Requirement 绑定到二进制哈希（`cdhash`），每次重打包或更新后都要重新授予辅助功能权限。使用同一张中性的自签名代码签名证书可以把它固定到 Bundle ID 与证书指纹上，同时避免在公开包里暴露个人姓名或邮箱（免费 `Apple Development` 证书会在 `Authority` 字段里带上个人标识）。
+
+生成一次 10 年期中性自签名证书并导出 `.p12` 备份（不要提交进仓库，像 `mygo-update.key` 一样存进密码管理器；丢失后需要用户再授权一次辅助功能）：
+
+```sh
+cert_dir="$HOME/.config/snapover/macos-signing"
+mkdir -p "$cert_dir" && chmod 700 "$cert_dir"
+cat >"$cert_dir/cert.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = v3
+prompt = no
+[dn]
+CN = Snapover Code Signing
+[v3]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+EOF
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -keyout "$cert_dir/key.pem" -out "$cert_dir/cert.pem" -config "$cert_dir/cert.cnf"
+openssl pkcs12 -export -out "$cert_dir/snapover-signing.p12" \
+  -inkey "$cert_dir/key.pem" -in "$cert_dir/cert.pem"
+chmod 600 "$cert_dir/key.pem" "$cert_dir/snapover-signing.p12"
+```
+
+导入到登录钥匙串（或单独建一个 `.keychain-db`）：
+
+```sh
+security import "$cert_dir/snapover-signing.p12" -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+```
+
+打包时通过环境变量传入证书名称或 SHA-1 指纹（`build.command` 和 `build-dev.command` 都会读取）：
+
+```sh
+SNAPOVER_MACOS_SIGN_IDENTITY="Snapover Code Signing" ./build.command
+```
+
+可选：`SNAPOVER_MACOS_KEYCHAIN` 指定非默认钥匙串路径。未设置 `SNAPOVER_MACOS_SIGN_IDENTITY` 时仍保持 ad-hoc 签名，避免影响没有证书的贡献者环境。
+
+实现上，脚本会在临时 `mygo.json` 副本里注入 `macos.signCommand`（先签 `Contents/Resources` 下的 Mach-O 文件，再用 `--timestamp=none` 签 `.app` 并执行 `codesign --verify --deep --strict`），绕过 MyGo 默认给非 ad-hoc 身份附加的 `--timestamp` 和 `--options runtime`。构建结束会打印两个架构的 `designated` 要求，确认形如 `identifier "app.snapover.desktop" and certificate leaf = H"..."` 而非 `cdhash`。
+
+边界说明：自签名证书不能替代 Apple 公证，新用户首次下载仍会遇到 Gatekeeper 提示；从旧的 ad-hoc 包首次切换到固定证书包时，仍需重新授予一次辅助功能权限，之后使用同一张证书更新即可保留。
+
 ## 单独打某个平台
 
 macOS（Universal `.app` + `.dmg`）：
