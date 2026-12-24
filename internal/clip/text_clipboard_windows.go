@@ -34,10 +34,12 @@ func readLimitedClipboardText(limit int) (string, error) {
 	if size <= 2 {
 		return "", nil
 	}
-	// UTF-8 is at least half the UTF-16 byte count for BMP text. Larger native
-	// data cannot fit the limit, so it is not copied into Go.
-	if int(size) > 2*limit+2 {
-		return "", TextTooLarge(int(size)/2, limit)
+	// UTF-8 is at least half the UTF-16 byte count for BMP text (and equal for
+	// surrogate pairs). Cap the copy at limit+1 UTF-16 units so heap alignment
+	// slack never rejects valid text while over-limit text still exceeds limit.
+	maxBytes := uintptr(limit)*2 + 2
+	if size > maxBytes {
+		size = maxBytes
 	}
 	address, _, err := globalLock.Call(handle)
 	if address == 0 {

@@ -399,3 +399,39 @@ func TestCancelWhileWaitingForReconnectReportsUnknownResult(t *testing.T) {
 		t.Fatalf("cancellation while disconnected reported a certain outcome: %v", err)
 	}
 }
+
+func TestResumeStoreOverwriteAndOldestEviction(t *testing.T) {
+	var store resumeFiles
+	defer store.close()
+	base := time.Now()
+	makeEntry := func(id string) *fileReceive {
+		return &fileReceive{id: id, name: id + ".bin", resumable: true}
+	}
+	for i := range 8 {
+		id := string(rune('a' + i))
+		store.put("peer", makeEntry(id), "saved-"+id)
+		store.mu.Lock()
+		store.entries["peer:"+id].at = base.Add(time.Duration(i) * time.Second)
+		store.mu.Unlock()
+	}
+	// Overwriting an existing key at full capacity must not evict another entry.
+	store.put("peer", makeEntry("a"), "updated-a")
+	store.mu.Lock()
+	count := len(store.entries)
+	store.entries["peer:a"].at = base.Add(10 * time.Second)
+	store.mu.Unlock()
+	if count != 8 {
+		t.Fatalf("overwrite evicted an unrelated entry: len=%d", count)
+	}
+	// Adding a 9th distinct entry must evict the oldest ("b"), not "a" or random.
+	store.put("peer", makeEntry("i"), "saved-i")
+	if _, saved := store.take("peer", "b"); saved != "" {
+		t.Fatalf("oldest entry b was not evicted: %q", saved)
+	}
+	if _, saved := store.take("peer", "a"); saved != "updated-a" {
+		t.Fatalf("updated entry a lost: %q", saved)
+	}
+	if _, saved := store.take("peer", "i"); saved != "saved-i" {
+		t.Fatalf("new entry i lost: %q", saved)
+	}
+}

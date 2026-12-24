@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,14 +82,33 @@ func retireOld(path string, now time.Time) bool {
 
 func renameAside(path string, size int64) bool {
 	backup := path + ".1"
-	// Windows refuses to rename onto an existing file. Remove the previous
-	// backup first so a second rotation can succeed.
-	_ = os.Remove(backup)
+	if size > maxBackupBytes {
+		// Confirm the active file can be moved before deleting the old backup.
+		staged := path + ".rotating"
+		_ = os.Remove(staged)
+		if err := os.Rename(path, staged); err != nil {
+			return false
+		}
+		_ = os.Remove(staged)
+		_ = os.Remove(backup)
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return os.Rename(path, backup) == nil
+	}
+	// Windows refuses to rename onto an existing file. Park the previous
+	// backup aside so it can be restored if moving path fails.
+	old := backup + ".old"
+	_ = os.Remove(old)
+	hadBackup := os.Rename(backup, old) == nil
 	if err := os.Rename(path, backup); err != nil {
+		if hadBackup {
+			_ = os.Rename(old, backup)
+		}
 		return false
 	}
-	if size > maxBackupBytes {
-		_ = os.Remove(backup)
+	if hadBackup {
+		_ = os.Remove(old)
 	}
 	return true
 }
@@ -212,18 +232,20 @@ func protectedBackup(name string) bool {
 // process. About 1 MiB is rotated to .1. A file whose earliest record is
 // older than 7 days is replaced and that old content is not kept.
 type RotatingFile struct {
-	mu      sync.Mutex
-	f       *os.File
-	path    string
-	size    int64
-	started time.Time
+	mu         sync.Mutex
+	f          *os.File
+	path       string
+	size       int64
+	started    time.Time
+	nextRotate time.Time
+	closed     bool
 }
 
 // OpenOrdinary rotates path when due, then opens it for append.
 func OpenOrdinary(path string) (*RotatingFile, error) {
 	now := time.Now()
 	if !retireOld(path, now) {
-		_ = rotate(path)
+		_, _ = rotate(path)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -242,11 +264,20 @@ func OpenOrdinary(path string) (*RotatingFile, error) {
 func (w *RotatingFile) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.f == nil {
+	if w.closed {
 		return 0, os.ErrClosed
 	}
+	if w.f == nil {
+		if time.Now().Before(w.nextRotate) {
+			return 0, os.ErrClosed
+		}
+		w.reopen()
+		if w.f == nil {
+			return 0, os.ErrClosed
+		}
+	}
 	aged := w.expired()
-	if w.size >= rotateAt || aged {
+	if (w.size >= rotateAt || aged) && !time.Now().Before(w.nextRotate) {
 		w.rotate(aged)
 		if w.f == nil {
 			return 0, os.ErrClosed
@@ -260,6 +291,7 @@ func (w *RotatingFile) Write(p []byte) (int, error) {
 func (w *RotatingFile) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closed = true
 	if w.f == nil {
 		return nil
 	}
@@ -280,15 +312,19 @@ func (w *RotatingFile) rotate(aged bool) {
 	}
 	moved := false
 	if aged {
-		moved = renameAside(w.path, 0)
-		if moved {
-			_ = os.Remove(w.path + ".1")
-		}
+		moved = renameAside(w.path, maxBackupBytes+1)
 	} else {
-		moved = rotate(w.path)
+		moved, _ = rotate(w.path)
+	}
+	if moved {
+		w.started = time.Now()
+		w.nextRotate = time.Time{}
+	} else {
+		w.nextRotate = time.Now().Add(rotateRetryAfter)
 	}
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
+		w.nextRotate = time.Now().Add(rotateRetryAfter)
 		return
 	}
 	w.f = f
@@ -296,7 +332,18 @@ func (w *RotatingFile) rotate(aged bool) {
 	if info, err := f.Stat(); err == nil {
 		w.size = info.Size()
 	}
-	if moved {
-		w.started = time.Now()
+}
+
+func (w *RotatingFile) reopen() {
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		w.nextRotate = time.Now().Add(rotateRetryAfter)
+		return
+	}
+	w.f = f
+	w.nextRotate = time.Time{}
+	w.size = 0
+	if info, err := f.Stat(); err == nil {
+		w.size = info.Size()
 	}
 }

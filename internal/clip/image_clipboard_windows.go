@@ -78,18 +78,23 @@ func imageFlavorLimit(flavor imageFlavor) int {
 	return MaxNativeImageBytes
 }
 
-func copyClipboardFormat(format uintptr, limit int) ([]byte, error) {
+var errClipboardFormatUnavailable = errors.New("剪贴板不包含该格式")
+
+func copyClipboardBytes(format uintptr, limit int) ([]byte, error) {
 	handle, _, _ := getClipboardData.Call(format)
 	if handle == 0 {
-		return nil, errors.New("没有可读取的图片格式")
+		return nil, errClipboardFormatUnavailable
 	}
 	size, _, _ := globalSize.Call(handle)
-	if size == 0 || size > uintptr(limit) {
-		return nil, errors.New("剪贴板图片超过内存上限")
+	if size == 0 {
+		return nil, errors.New("剪贴板数据为空")
+	}
+	if size > uintptr(limit) {
+		return nil, errors.New("剪贴板数据超过内存上限")
 	}
 	address, _, err := globalLock.Call(handle)
 	if address == 0 {
-		return nil, fmt.Errorf("读取剪贴板图片: %w", err)
+		return nil, fmt.Errorf("读取剪贴板数据: %w", err)
 	}
 	defer globalUnlock.Call(handle)
 	data := make([]byte, int(size))
@@ -114,6 +119,7 @@ func readNativeImageCandidate(tried map[imageFlavor]bool) ([]byte, imageFlavor, 
 		return nil, flavorPNG, ErrClipboardBusy
 	}
 	defer closeClipboard.Call()
+	var firstErr error
 	for _, flavor := range windowsImageReadFlavors {
 		if tried[flavor] {
 			continue
@@ -125,11 +131,17 @@ func readNativeImageCandidate(tried map[imageFlavor]bool) ([]byte, imageFlavor, 
 		if flavor == flavorDIBV5 && !clipboardFormatAvailable(format) {
 			continue
 		}
-		raw, err := copyClipboardFormat(format, imageFlavorLimit(flavor))
+		raw, err := copyClipboardBytes(format, imageFlavorLimit(flavor))
 		if err != nil {
+			if !errors.Is(err, errClipboardFormatUnavailable) && firstErr == nil {
+				firstErr = fmt.Errorf("读取剪贴板图片(%s): %w", flavor, err)
+			}
 			continue
 		}
 		return raw, flavor, nil
+	}
+	if firstErr != nil {
+		return nil, flavorPNG, firstErr
 	}
 	return nil, flavorPNG, errNoClipboardImage
 }

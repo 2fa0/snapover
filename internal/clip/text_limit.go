@@ -41,12 +41,15 @@ func decodeUTF16Limited(raw []byte, limit int) (string, error) {
 		var r rune
 		var n int
 		if utf16.IsSurrogate(rune(u)) {
-			if i+3 >= len(raw) {
-				break
+			r = utf8.RuneError
+			n = 2
+			if 0xD800 <= u && u <= 0xDBFF && i+3 < len(raw) {
+				next := uint16(raw[i+2]) | uint16(raw[i+3])<<8
+				if 0xDC00 <= next && next <= 0xDFFF {
+					r = utf16.DecodeRune(rune(u), rune(next))
+					n = 4
+				}
 			}
-			pair := []uint16{u, uint16(raw[i+2]) | uint16(raw[i+3])<<8}
-			r = utf16.Decode(pair)[0]
-			n = 4
 		} else {
 			r = rune(u)
 			n = 2

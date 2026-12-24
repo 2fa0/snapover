@@ -4,6 +4,7 @@ package paste
 
 import (
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -39,5 +40,38 @@ func TestWindowBoundsReadsFocusedFrame(t *testing.T) {
 	got, ok := (Target{id: 123}).WindowBounds()
 	if !ok || got != (Rectangle{X: 80, Y: 40, Width: 900, Height: 700}) {
 		t.Fatalf("window = %+v, %v", got, ok)
+	}
+}
+
+func TestAXWindowFrameStopsWhenTimeoutFails(t *testing.T) {
+	loadAX()
+	copyAttr, timeout, release, getValue := axCopyAttribute, axSetTimeout, axRelease, axGetValue
+	t.Cleanup(func() {
+		axCopyAttribute, axSetTimeout, axRelease, axGetValue = copyAttr, timeout, release, getValue
+	})
+	axRelease = func(uintptr) {}
+	axGetValue = func(uintptr, uint32, unsafe.Pointer) uint8 { return 0 }
+
+	for failAt := 1; failAt <= 3; failAt++ {
+		timeouts := 0
+		attrs := 0
+		axSetTimeout = func(uintptr, float32) int32 {
+			timeouts++
+			if timeouts == failAt {
+				return -1
+			}
+			return 0
+		}
+		axCopyAttribute = func(_, _ uintptr, value *uintptr) int32 {
+			attrs++
+			*value = 10 + uintptr(attrs)
+			return 0
+		}
+		if _, ok := axWindowFrame(1, time.Now().Add(time.Second)); ok {
+			t.Fatalf("failAt=%d returned ok", failAt)
+		}
+		if timeouts != failAt || attrs != failAt-1 {
+			t.Fatalf("failAt=%d: timeouts=%d attrs=%d", failAt, timeouts, attrs)
+		}
 	}
 }

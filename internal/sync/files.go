@@ -32,6 +32,7 @@ type fileFrame struct {
 	typ               byte
 	payload           []byte
 	sequence, version uint64
+	needVersion       bool
 	sequenceErr       error
 }
 
@@ -45,12 +46,19 @@ func (s *Session) queueFileFrame(typ byte, payload []byte) bool {
 	}
 	if typ == wire.TypeFileBegin {
 		var begin wire.FileBegin
-		if wire.Unmarshal(payload, &begin) == nil && begin.Clipboard {
-			frame.version = s.clipboardVersion.Add(1)
-			if s.clipboardSequence != nil {
-				frame.sequence, frame.sequenceErr = s.clipboardSequence()
-			} else {
-				frame.sequenceErr = errors.New("文件剪贴板未初始化")
+		if wire.Unmarshal(payload, &begin) == nil && begin.ItemID != "" && len(begin.ItemID) <= 64 {
+			wasActive := s.fileActive.Swap(true)
+			if begin.Clipboard {
+				if !wasActive {
+					frame.version = s.clipboardVersion.Add(1)
+				} else {
+					frame.needVersion = true
+				}
+				if s.clipboardSequence != nil {
+					frame.sequence, frame.sequenceErr = s.clipboardSequence()
+				} else {
+					frame.sequenceErr = errors.New("文件剪贴板未初始化")
+				}
 			}
 		}
 	}
@@ -99,6 +107,7 @@ func (s *Session) fileLoop() {
 		case <-timeout:
 			s.rejectFile(incoming.id, "接收超时，请重新发送")
 			incoming.abort()
+			s.fileActive.Store(false)
 			s.fileNotice(incoming, "error", "", "接收超时，请重新发送")
 			if incoming.resumable {
 				s.resumeFiles.release(s.resumePeer, incoming.id)
@@ -113,6 +122,9 @@ func (s *Session) fileLoop() {
 			}
 			previous := incoming
 			incoming = s.receiveFileFrame(frame, incoming)
+			if incoming == nil {
+				s.fileActive.Store(false)
+			}
 			if previous != nil && previous.resumable && previous != incoming {
 				s.resumeFiles.release(s.resumePeer, previous.id)
 			}
@@ -542,11 +554,13 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 			return current
 		}
 		if b.Resumable && (b.Clipboard || !s.fileResumeSupported || s.resumeFiles == nil) {
+			s.fileActive.Store(false)
 			s.rejectFile(b.ItemID, "对方版本不支持断点续传")
 			return nil
 		}
 		if b.Resumable {
 			if !s.resumeFiles.acquire(s.resumePeer, b.ItemID, s.done) {
+				s.fileActive.Store(false)
 				return nil
 			}
 			defer func() {
@@ -557,15 +571,18 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 			if previous, saved := s.resumeFiles.take(s.resumePeer, b.ItemID); previous != nil {
 				if previous.name != b.Name || previous.file.Size != b.TotalSize {
 					previous.abort()
+					s.fileActive.Store(false)
 					s.rejectFile(b.ItemID, "续传文件已改变")
 					return nil
 				}
 				if saved != "" {
 					s.resumeFiles.put(s.resumePeer, previous, saved)
+					s.fileActive.Store(false)
 					s.respond(wire.TypeFileResult, wire.FileResult{ItemID: b.ItemID, State: "complete", Message: saved})
 					return nil
 				}
 				previous.updated = time.Now()
+				s.fileActive.Store(true)
 				s.respond(wire.TypeFileResult, wire.FileResult{ItemID: b.ItemID, State: "ready", Offset: previous.file.Written})
 				return previous
 			}
@@ -581,16 +598,23 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 		var clipboard *clipboardReceive
 		if b.Clipboard {
 			if !s.fileClipboardSupported || s.fileCache == nil || s.captureFileClipboard == nil || frame.sequenceErr != nil {
+				s.fileActive.Store(false)
 				s.rejectFile(b.ItemID, "文件剪贴板不可用，请更新双方 Snapover 后重新复制")
 				return nil
 			}
-			publish, protected, err := s.captureFileClipboard(frame.sequence, frame.version)
+			version := frame.version
+			if frame.needVersion && s.clipboardVersion.CompareAndSwap(frame.version, frame.version+1) {
+				version = frame.version + 1
+			}
+			publish, protected, err := s.captureFileClipboard(frame.sequence, version)
 			if err != nil {
+				s.fileActive.Store(false)
 				s.rejectFile(b.ItemID, err.Error())
 				return nil
 			}
 			lease, err := s.fileCache.Begin(protected, limit, b.TotalSize)
 			if err != nil {
+				s.fileActive.Store(false)
 				s.rejectFile(b.ItemID, err.Error())
 				return nil
 			}
@@ -610,10 +634,12 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 			if clipboard != nil {
 				clipboard.lease.Release(false)
 			}
+			s.fileActive.Store(false)
 			s.rejectFile(b.ItemID, err.Error())
 			return nil
 		}
 		current = &fileReceive{resumable: b.Resumable, id: b.ItemID, name: displayName, file: f, clipboard: clipboard, updated: time.Now(), notified: time.Now()}
+		s.fileActive.Store(true)
 		s.fileNotice(current, "receiving", "", "正在接收文件")
 		s.respond(wire.TypeFileResult, wire.FileResult{ItemID: b.ItemID, State: "ready"})
 		return current
@@ -681,6 +707,7 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 					s.fileNotice(current, "unpacking", "", "正在整理文件")
 					err = s.finishFileClipboard(current, path)
 					current.clipboard.lease.Release(err == nil || current.clipboard.prepared)
+					s.fileActive.Store(false)
 					if err != nil {
 						if errors.Is(err, errHistoryOnly) {
 							s.respond(wire.TypeFileResult, wire.FileResult{ItemID: end.ItemID, State: "history", Message: err.Error()})
@@ -698,6 +725,7 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 				if current.resumable {
 					s.resumeFiles.put(s.resumePeer, current, filepath.Base(path))
 				}
+				s.fileActive.Store(false)
 				s.respond(wire.TypeFileResult, wire.FileResult{ItemID: end.ItemID, State: "complete", Message: filepath.Base(path)})
 				s.fileNotice(current, "complete", path, "已收到文件")
 				return nil
@@ -709,11 +737,13 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 			return current
 		}
 		current.abort()
+		s.fileActive.Store(false)
 		s.respond(wire.TypeFileResult, wire.FileResult{ItemID: current.id, State: "cancelled"})
 		s.fileNotice(current, "error", "", "对方已停止发送，请重新发送")
 		return nil
 	}
 	current.abort()
+	s.fileActive.Store(false)
 	s.rejectFile(current.id, err.Error())
 	s.fileNotice(current, "error", "", err.Error())
 	return nil

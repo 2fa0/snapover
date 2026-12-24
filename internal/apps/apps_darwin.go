@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/image/draw"
@@ -63,7 +64,6 @@ const pngFileType = 4
 var worker = struct {
 	once sync.Once
 	jobs chan func()
-	err  error
 }{}
 
 func onWorker(job func()) {
@@ -73,9 +73,7 @@ func onWorker(job func()) {
 			runtime.LockOSThread()
 			// AppKit answers for the apps of this Mac: a binary that never
 			// drew a window, as tests do not, has to load it first.
-			if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
-				worker.err = err
-			}
+			_, _ = purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 			for job := range worker.jobs {
 				pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(selNew)
 				job()
@@ -278,8 +276,19 @@ func iconRep(image objc.ID) objc.ID {
 	return best
 }
 
+const (
+	maxIconDimension = 4096
+	maxIconPixels    = 16 << 20
+)
+
 // smallPNG keeps an icon sharp at iconPixels and no larger.
 func smallPNG(data []byte) []byte {
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 ||
+		cfg.Width > maxIconDimension || cfg.Height > maxIconDimension ||
+		int64(cfg.Width)*int64(cfg.Height) > maxIconPixels {
+		return nil
+	}
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil
@@ -318,7 +327,23 @@ func nsString(id objc.ID) string {
 			break
 		}
 	}
-	return strings.Clone(unsafe.String((*byte)(ptr), n))
+	raw := unsafe.Slice((*byte)(ptr), n)
+	if n == 512 {
+		raw = trimTrailingPartialUTF8(raw)
+	}
+	return string(raw)
+}
+
+func trimTrailingPartialUTF8(b []byte) []byte {
+	for i := 1; i <= min(len(b), utf8.UTFMax-1); i++ {
+		if utf8.RuneStart(b[len(b)-i]) {
+			if !utf8.FullRune(b[len(b)-i:]) {
+				return b[:len(b)-i]
+			}
+			return b
+		}
+	}
+	return b
 }
 
 // nsStringWith makes an NSString of s, which the runtime copies.

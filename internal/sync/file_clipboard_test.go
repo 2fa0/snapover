@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -434,4 +435,91 @@ func TestFileClipboardCancelledHistoryIsNotAcknowledged(t *testing.T) {
 	if got := fileResult(t, results); got.State != "error" {
 		t.Fatalf("cancelled history acknowledged: %+v", got)
 	}
+}
+
+func TestMalformedAndRejectedFramesDoNotInvalidateFileClipboard(t *testing.T) {
+	a, b := newPair(t)
+	s, raw, results := stagedClipboard(t, a, clipboardFiles(t))
+	// Malformed text (bad msgpack / bad hash)
+	if err := s.write(wire.TypeText, wire.Text{ItemID: "bad-text", Text: "x", Hash: make([]byte, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	// Invalid image begin (oversized)
+	if err := s.write(wire.TypeImageBegin, wire.ImageBegin{ItemID: "bad-img", TotalSize: clip.MaxImageBytes + 1, Chunks: 1, Hash: make([]byte, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	// Malformed file begin (empty item_id)
+	if err := s.write(wire.TypeFileBegin, wire.FileBegin{ItemID: "", Clipboard: true, TotalSize: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Competing file begin rejected because current != nil
+	if err := s.write(wire.TypeFileBegin, wire.FileBegin{ItemID: "competing", Clipboard: true, Name: "other", TotalSize: 1}); err != nil {
+		t.Fatal(err)
+	}
+	endStagedClipboard(t, s, raw)
+	// Wait for the staged file result (ignoring any rejection for "competing").
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case r := <-results:
+			if r.ItemID == "competing" {
+				continue
+			}
+			if r.State != "complete" {
+				t.Fatalf("valid file clipboard was invalidated: %+v", r)
+			}
+			got, _ := b.Board.Snapshot()
+			if got.Kind != clip.KindFiles {
+				t.Fatalf("expected files on clipboard, got %q", got.Kind)
+			}
+			return
+		case <-deadline:
+			t.Fatal("timed out waiting for file clipboard result")
+		}
+	}
+}
+
+func TestNeedVersionFileBeginCannotInvertNewerClipboardVersion(t *testing.T) {
+	a, b := newPair(t)
+	s := b.sess
+	// Simulate an older FileBegin queued while fileActive was still true (needVersion=true),
+	// followed by a newer text item that already bumped clipboardVersion from V to V+1.
+	baseVersion := s.clipboardVersion.Load()
+	s.clipboardVersion.Store(baseVersion + 1)
+
+	var capturedVersion uint64
+	origCapture := s.captureFileClipboard
+	s.captureFileClipboard = func(seq, version uint64) (func(clip.Item) error, []string, error) {
+		capturedVersion = version
+		return origCapture(seq, version)
+	}
+	var buf bytes.Buffer
+	if err := wire.WriteMsg(&buf, wire.TypeFileBegin, wire.FileBegin{
+		ItemID:    "delayed-file",
+		Clipboard: true,
+		Name:      "old.txt",
+		TotalSize: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, payload, err := wire.ReadFrame(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv := s.receiveFileFrame(fileFrame{
+		typ:         wire.TypeFileBegin,
+		payload:     payload,
+		version:     baseVersion,
+		needVersion: true,
+	}, nil)
+	if recv != nil {
+		recv.abort()
+	}
+	if capturedVersion != baseVersion {
+		t.Fatalf("delayed file begin inverted version: got %d, want %d (current=%d)", capturedVersion, baseVersion, s.clipboardVersion.Load())
+	}
+	if got := s.clipboardVersion.Load(); got != baseVersion+1 {
+		t.Fatalf("clipboardVersion mutated to %d, want %d", got, baseVersion+1)
+	}
+	_ = a
 }

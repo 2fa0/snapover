@@ -229,3 +229,64 @@ func TestInstallDropsExpiredCrashLog(t *testing.T) {
 		t.Fatalf("expired crash backup kept: %v", err)
 	}
 }
+
+func TestRenameAsideKeepsBackupWhenRenameFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ordinaryName)
+	backup := path + ".1"
+	if err := os.WriteFile(backup, []byte("keep-me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if renameAside(path, rotateAt) {
+		t.Fatal("expected renameAside to fail when source is missing")
+	}
+	if data, err := os.ReadFile(backup); err != nil || string(data) != "keep-me" {
+		t.Fatalf("previous backup lost on failed rename: %q %v", data, err)
+	}
+	if renameAside(path, maxBackupBytes+1) {
+		t.Fatal("expected oversized renameAside to fail when source is missing")
+	}
+	if data, err := os.ReadFile(backup); err != nil || string(data) != "keep-me" {
+		t.Fatalf("previous backup lost on failed oversized rename: %q %v", data, err)
+	}
+}
+
+func TestRotatingFileRetriesAfterOpenFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ordinaryName)
+	f, err := OpenOrdinary(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// Simulate OpenFile failing during rotate by replacing path with a directory.
+	if err := f.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.f = nil
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.size = rotateAt
+	f.rotate(false)
+	if f.f != nil {
+		t.Fatal("expected open failure")
+	}
+	// Restore file path and advance past backoff; next Write should reopen and succeed.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.nextRotate = time.Now().Add(-time.Second)
+	f.mu.Unlock()
+	if _, err := f.Write([]byte("recovered\n")); err != nil {
+		t.Fatalf("Write did not recover after open failure: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "recovered\n") {
+		t.Fatalf("recovered log missing: %q %v", data, err)
+	}
+}

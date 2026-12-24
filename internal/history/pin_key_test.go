@@ -98,6 +98,39 @@ func TestLegacyPinsAcquirePersistentKeysWithoutChangingBodies(t *testing.T) {
 	}
 }
 
+func TestLegacyPinKeyMigrationIgnoresCapacity(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	blobPath := dir + "/blobs/" + id + ".png"
+	f, err := os.Create(blobPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(DefaultMaxBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	s.entries = []Entry{{ID: id, Kind: string(clip.KindImage), ImageFile: id + ".png", Pinned: true}}
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open failed for oversized legacy pin: %v", err)
+	}
+	if got := reopened.List()[0]; got.PinKey != 1 {
+		t.Fatalf("legacy oversized pin was not migrated: %+v", got)
+	}
+	if reopened.capacity != DefaultMaxBytes {
+		t.Fatalf("capacity not restored after migration: %d", reopened.capacity)
+	}
+}
+
 func TestPinKeySaveFailureRollsBack(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {

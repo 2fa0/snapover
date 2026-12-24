@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/2fa0/snapover/internal/atomicfile"
 	"github.com/2fa0/snapover/internal/clip"
 )
 
@@ -80,7 +81,7 @@ func (s *Store) preview(id string) ([]byte, image.Image, error) {
 			used += size
 		}
 		if measurable && (s.capacity <= 0 || used+int64(len(data)) <= s.capacity) {
-			_ = os.WriteFile(path, data, 0o600)
+			_ = atomicfile.Write(path, data, 0o600)
 			delete(s.contentSizes, entry.ID)
 		}
 	}

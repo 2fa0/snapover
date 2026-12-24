@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/2fa0/snapover/internal/atomicfile"
 	"github.com/zeebo/blake3"
 )
 
@@ -186,6 +188,9 @@ func (f *Incoming) Finish(hash []byte) (string, error) {
 				continue
 			}
 			return "", fmt.Errorf("保存文件失败：%w", err)
+		}
+		if err := atomicfile.SyncDir(f.dir); err != nil {
+			slog.Warn("文件已保存，但目录同步失败，断电后可能无法保留", "file", name, "err", err)
 		}
 		return path, nil
 	}

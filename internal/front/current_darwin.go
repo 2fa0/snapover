@@ -4,8 +4,8 @@ package front
 
 import (
 	"runtime"
-	"strings"
 	"sync"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -25,7 +25,6 @@ var (
 var worker = struct {
 	once sync.Once
 	jobs chan func()
-	err  error
 }{}
 
 func onWorker(job func()) {
@@ -33,9 +32,7 @@ func onWorker(job func()) {
 		worker.jobs = make(chan func())
 		go func() {
 			runtime.LockOSThread()
-			if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
-				worker.err = err
-			}
+			_, _ = purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 			for job := range worker.jobs {
 				pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(selNew)
 				job()
@@ -96,5 +93,21 @@ func nsString(id objc.ID) string {
 			break
 		}
 	}
-	return strings.Clone(unsafe.String((*byte)(ptr), n))
+	raw := unsafe.Slice((*byte)(ptr), n)
+	if n == 512 {
+		raw = trimTrailingPartialUTF8(raw)
+	}
+	return string(raw)
+}
+
+func trimTrailingPartialUTF8(b []byte) []byte {
+	for i := 1; i <= min(len(b), utf8.UTFMax-1); i++ {
+		if utf8.RuneStart(b[len(b)-i]) {
+			if !utf8.FullRune(b[len(b)-i:]) {
+				return b[:len(b)-i]
+			}
+			return b
+		}
+	}
+	return b
 }

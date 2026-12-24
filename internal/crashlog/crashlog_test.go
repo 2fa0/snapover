@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestInstallNotesUncleanSession(t *testing.T) {
@@ -139,5 +140,44 @@ func TestCrashLogRotatesWhileRunning(t *testing.T) {
 	}
 	if !strings.Contains(string(current), "after runtime rotation") || len(current) > rotateAt {
 		t.Fatal("runtime rotation did not bound log size")
+	}
+}
+
+func TestOneLineTruncatesOnUTF8Boundary(t *testing.T) {
+	msg := "a" + strings.Repeat("中", 200)
+	got := oneLine(msg)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated string is invalid UTF-8: %q", got)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("missing ellipsis: %q", got)
+	}
+}
+
+func TestOversizedRotateReportsMovedWithoutBackupAndResetsStarted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, fileName)
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", maxBackupBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	moved, kept := rotate(path)
+	if !moved || kept {
+		t.Fatalf("rotate() = (%v, %v), want (true, false)", moved, kept)
+	}
+	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("oversized backup kept: %v", err)
+	}
+	// Verify logWriter.rotate resets started even when no .1 backup is retained.
+	if err := os.WriteFile(path, []byte(strings.Repeat("y", maxBackupBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldStart := time.Now().Add(-retainFor + time.Minute)
+	w := &logWriter{path: path, size: maxBackupBytes + 1, started: oldStart}
+	w.rotate()
+	if w.file != nil {
+		_ = w.file.Close()
+	}
+	if !w.started.After(oldStart) {
+		t.Fatalf("w.started not reset after oversized rotation: got %v, old %v", w.started, oldStart)
 	}
 }

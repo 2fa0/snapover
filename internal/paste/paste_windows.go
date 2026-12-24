@@ -4,6 +4,7 @@ package paste
 
 import (
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -62,21 +63,21 @@ func (t Target) SendPaste() error {
 }
 
 func focus(hwnd uintptr) bool {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	// SW_RESTORE also unmaximizes windows, so only use it for minimized targets.
 	if minimized, _, _ := procIsIconic.Call(hwnd); minimized != 0 {
 		procShow.Call(hwnd, swRestore)
 	}
 	ours := uintptr(windows.GetCurrentThreadId())
 	theirs, _, _ := procThreadID.Call(hwnd, 0)
-	attached := false
 	if theirs != 0 && theirs != ours {
 		if r, _, _ := procAttach.Call(ours, theirs, 1); r != 0 {
-			attached = true
 			defer procAttach.Call(ours, theirs, 0)
 		}
 	}
 	r, _, _ := procSetForeground.Call(hwnd)
-	return r != 0 || attached
+	return r != 0
 }
 
 func windowPID(hwnd uintptr) int {

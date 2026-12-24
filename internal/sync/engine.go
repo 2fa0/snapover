@@ -663,6 +663,9 @@ func (e *Engine) attachPeer(ctx context.Context, conn *tls.Conn, weDialed bool, 
 	e.authMu.Unlock()
 	paired, err := e.authorizePair(conn, peer, hello, epoch, weDialed, sequence)
 	if err != nil {
+		if errors.Is(err, errPairPromoted) {
+			return err
+		}
 		if errors.Is(err, ErrFingerprintMismatch) {
 			e.notify(Notice{Kind: NoticeError, Message: "设备身份发生变化，已拒绝连接。确认对端重装后，解除配对再重新添加", PeerID: peer.id, DialSeq: sequence})
 		} else {
@@ -683,6 +686,7 @@ func (e *Engine) attachPeer(ctx context.Context, conn *tls.Conn, weDialed bool, 
 			if !ready.Accept {
 				return ErrPairingStopped
 			}
+			break
 		}
 	}
 	_ = conn.SetDeadline(time.Time{})

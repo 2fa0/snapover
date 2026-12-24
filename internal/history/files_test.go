@@ -600,11 +600,56 @@ func TestDirectorySnapshotStopsAtEntryBudget(t *testing.T) {
 	}
 	budget := &pinCopyBudget{ctx: context.Background(), remaining: 140, entries: filetransfer.MaxBundleEntries - 130}
 	dst := t.TempDir()
-	if err := copyDirTree(dir, dst, 1, budget); err == nil {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copyDirTree(dir, dst, info, 1, budget); err == nil {
 		t.Fatal("accepted oversized directory")
 	}
 	entries, err := os.ReadDir(dst)
 	if err != nil || len(entries) != 130 {
 		t.Fatal(len(entries), err)
+	}
+}
+
+func TestPinningProtectsSnapshotAndRejectsConcurrentPin(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := writeHistoryFile(t, t.TempDir(), "file.txt", "keep")
+	entry, err := s.AddFiles(context.Background(), DirLocal, "", fileItem(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinDir := s.pinFilesDir(entry.ID)
+	if err := os.MkdirAll(pinDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.pinning = map[string]bool{entry.ID: true}
+	err = s.cleanOrphansLocked()
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pinDir); err != nil {
+		t.Fatalf("cleanOrphansLocked removed in-progress pinning dir: %v", err)
+	}
+	if err := s.SetPinnedContext(context.Background(), entry.ID, true); err == nil {
+		t.Fatal("concurrent SetPinnedContext succeeded while already pinning")
+	}
+	s.mu.Lock()
+	delete(s.pinning, entry.ID)
+	s.mu.Unlock()
+	if err := s.SetPinnedContext(context.Background(), entry.ID, true); err != nil {
+		t.Fatalf("SetPinnedContext failed after pinning cleared: %v", err)
+	}
+	s.mu.Lock()
+	stillPinning := s.pinning[entry.ID]
+	s.mu.Unlock()
+	if stillPinning {
+		t.Fatal("pinning flag leaked after SetPinnedContext returned")
 	}
 }

@@ -145,7 +145,7 @@ func (s *Store) cleanOrphansLocked() error {
 	if entries, err := os.ReadDir(filepath.Join(s.dir, "pinned-files")); err == nil {
 		for _, entry := range entries {
 			id := entry.Name()
-			if pinnedSnapshots[id] {
+			if pinnedSnapshots[id] || s.pinning[id] {
 				continue
 			}
 			if _, err := ulid.ParseStrict(id); err != nil {

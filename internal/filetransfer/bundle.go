@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -267,7 +268,11 @@ func UnpackBundle(ctx context.Context, archive, dir string, limit int64) ([]stri
 			dst.Close()
 			return nil, err
 		}
-		n, copyErr := io.CopyBuffer(dst, checkedReader{io.LimitReader(src, limit-copied+1), ctx.Err}, buffer)
+		rem := limit - copied
+		if rem < math.MaxInt64 {
+			rem++
+		}
+		n, copyErr := io.CopyBuffer(dst, checkedReader{io.LimitReader(src, rem), ctx.Err}, buffer)
 		src.Close()
 		closeErr := dst.Close()
 		copied += n

@@ -125,11 +125,14 @@ func Run(ctx context.Context, local Device, listen string, scope func() Scope, w
 					if !ok {
 						continue
 					}
-					if _, exists := seen[dev.ID]; !exists && len(seen) >= maxDevices {
+					prev, exists := seen[dev.ID]
+					if !exists && len(seen) >= maxDevices {
 						continue
 					}
 					seen[dev.ID] = seenDevice{Device: dev, at: time.Now()}
-					publishSnapshot(message)
+					if !exists || prev.Device != dev {
+						publishSnapshot(message)
+					}
 				}
 				cancel()
 				woken = woke()
@@ -253,7 +256,7 @@ func parseEntry(entry *zeroconf.ServiceEntry, localID string, addrs []lan.Addr) 
 		case "name":
 			dev.Name = shortName(value)
 		case "platform":
-			dev.Platform = value
+			dev.Platform = shortName(value)
 		}
 	}
 	if len(dev.ID) != 32 || dev.ID == localID || dev.ID != strings.ToLower(dev.ID) {

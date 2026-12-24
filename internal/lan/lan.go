@@ -44,7 +44,7 @@ var virtualParts = []string{
 	"utun", "tun", "tap", "wg", "tailscale", "docker", "vmnet", "vethernet",
 	"bridge", "clash", "awdl", "llw", "ppp", "ipsec", "gpd", "anyconnect",
 	"cisco", "pulse", "forti", "wintun", "zerotier", "nordlynx", "wireguard",
-	"vpn", "hamachi", "singbox", "sing-box", "warp",
+	"vpn", "hamachi", "singbox", "sing-box", "warp", "virtualbox", "vnic",
 }
 
 // IPv4 lists up, non-loopback IPv4 addresses. Virtual adapters are included
@@ -86,8 +86,8 @@ func IPv4() []Addr {
 }
 
 // AllowLocal reports whether a connection accepted on local should be kept.
-// Loopback and unclassified addresses are allowed. An address that belongs
-// to a virtual adapter is not.
+// Loopback and unclassified IPv4 addresses are allowed. Virtual adapters
+// and non-loopback IPv6 addresses are rejected.
 func AllowLocal(local net.IP) bool {
 	return allowLocal(local, IPv4())
 }
@@ -98,7 +98,7 @@ func allowLocal(local net.IP, ifaces []Addr) bool {
 	}
 	local = local.To4()
 	if local == nil {
-		return true
+		return false
 	}
 	for _, iface := range ifaces {
 		if iface.IP.Equal(local) {

@@ -37,6 +37,7 @@ type Session struct {
 	ctx               context.Context
 	cancel            context.CancelFunc
 	clipboardVersion  atomic.Uint64
+	fileActive        atomic.Bool
 	clipboardSequence func() (uint64, error)
 	peerID            string
 	sessionID         string
@@ -117,7 +118,7 @@ func newSession(conn *tls.Conn, peerID string, weDialed bool, log *slog.Logger, 
 		fileClipboardJobs: make(chan queuedItem, 1),
 		inbound:           make(chan inboundJob, queueSize),
 		fileFrames:        make(chan fileFrame, fileQueueSize),
-		responses:         make(chan response, 16),
+		responses:         make(chan response, 64),
 		lastRecv:          time.Now(),
 		done:              make(chan struct{}),
 	}
@@ -321,6 +322,11 @@ func (s *Session) run() {
 func (s *Session) readLoop() {
 	defer s.Close()
 	var asm *assembler
+	defer func() {
+		if asm != nil {
+			asm.stop()
+		}
+	}()
 	for {
 		typ, payload, err := wire.ReadFrame(s.conn)
 		if err != nil {
@@ -336,9 +342,6 @@ func (s *Session) readLoop() {
 		}
 		s.lastRecv = time.Now()
 		s.mu.Unlock()
-		if typ == wire.TypeText || typ == wire.TypeImageBegin {
-			s.clipboardVersion.Add(1)
-		}
 		switch typ {
 		case wire.TypeFileBegin, wire.TypeFileChunk, wire.TypeFileEnd, wire.TypeFileCancel:
 			if !s.queueFileFrame(typ, payload) {
@@ -377,6 +380,7 @@ func (s *Session) readLoop() {
 				s.log.Warn("丢弃文本", "err", err)
 				continue
 			}
+			s.clipboardVersion.Add(1)
 			id := itemIDOf(payload)
 			if !s.queueInbound(len(item.Text), func() { s.deliverItem(id, item) }) {
 				s.respond(wire.TypeAck, wire.Ack{ItemID: id, State: "error", Message: "处理队列已满"})
@@ -387,14 +391,16 @@ func (s *Session) readLoop() {
 				s.log.Warn("图片头无效", "err", err)
 				continue
 			}
-			if asm != nil {
-				asm.stop()
-			}
-			asm, err = newAssembler(begin)
+			nextAsm, err := newAssembler(begin)
 			if err != nil {
 				s.log.Warn("图片头超出限制", "err", err)
 				continue
 			}
+			s.clipboardVersion.Add(1)
+			if asm != nil {
+				asm.stop()
+			}
+			asm = nextAsm
 			itemID := begin.ItemID
 			asm.arm(func() {
 				s.log.Warn("图片组装超时", "item", itemID)
@@ -607,6 +613,9 @@ func (s *Session) sendItem(item clip.Item, id string) error {
 			return err
 		}
 		for i, part := range chunks {
+			if err := s.drainResponses(); err != nil {
+				return err
+			}
 			if err := s.write(wire.TypeImageChunk, wire.ImageChunk{
 				ItemID: id,
 				Index:  uint32(i),
@@ -618,6 +627,19 @@ func (s *Session) sendItem(item clip.Item, id string) error {
 		return s.write(wire.TypeImageEnd, wire.ImageEnd{ItemID: id})
 	default:
 		return nil
+	}
+}
+
+func (s *Session) drainResponses() error {
+	for {
+		select {
+		case r := <-s.responses:
+			if err := s.write(r.typ, r.body); err != nil {
+				return err
+			}
+		default:
+			return nil
+		}
 	}
 }
 

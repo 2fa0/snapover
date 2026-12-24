@@ -408,7 +408,7 @@ func copyFileTree(src, dst string, depth int, budget *pinCopyBudget) error {
 		return errors.New("暂不支持复制符号链接或特殊文件")
 	}
 	if info.IsDir() {
-		return copyDirTree(src, dst, depth, budget)
+		return copyDirTree(src, dst, info, depth, budget)
 	}
 	if info.Size() < 0 || info.Size() > budget.remaining {
 		return errors.New("历史容量不足，未保存本条内容，请提高上限或清理置顶记录")
@@ -417,7 +417,7 @@ func copyFileTree(src, dst string, depth int, budget *pinCopyBudget) error {
 	return copyRegularFile(budget.ctx, src, dst, 0o600|info.Mode().Perm()&0o100, info)
 }
 
-func copyDirTree(src, dst string, depth int, budget *pinCopyBudget) error {
+func copyDirTree(src, dst string, info os.FileInfo, depth int, budget *pinCopyBudget) error {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return err
 	}
@@ -426,6 +426,10 @@ func copyDirTree(src, dst string, depth int, budget *pinCopyBudget) error {
 		return err
 	}
 	defer dir.Close()
+	opened, err := dir.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return errors.New("源文件夹已改变，请重新复制")
+	}
 	for {
 		if err := budget.ctx.Err(); err != nil {
 			return err

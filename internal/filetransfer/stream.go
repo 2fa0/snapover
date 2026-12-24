@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/2fa0/snapover/internal/atomicfile"
 )
 
 // ErrChecksumMismatch is returned when an incoming stream's SHA-256 digest does
@@ -117,6 +120,9 @@ func SaveStream(ctx context.Context, dir, name string, size int64, r io.Reader, 
 				continue
 			}
 			return "", fmt.Errorf("保存文件失败：%w", err)
+		}
+		if err := atomicfile.SyncDir(dir); err != nil {
+			slog.Warn("文件已保存，但目录同步失败，断电后可能无法保留", "file", candidate, "err", err)
 		}
 		return target, nil
 	}

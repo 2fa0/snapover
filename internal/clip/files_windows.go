@@ -21,11 +21,10 @@ func readClipboardFiles() ([]string, error) {
 	if available == 0 {
 		return nil, nil
 	}
-	present, _, _ := getClipboardData.Call(15) // CF_HDROP
-	if present == 0 {
+	raw, err := copyClipboardBytes(15, MaxFileListBytes+20) // CF_HDROP
+	if errors.Is(err, errClipboardFormatUnavailable) {
 		return nil, ErrClipboardBusy
 	}
-	raw, err := copyClipboardFormat(15, MaxFileListBytes+20)
 	if err != nil {
 		return nil, err
 	}
@@ -47,11 +46,11 @@ func readClipboardFiles() ([]string, error) {
 		if len(current) == 0 {
 			return paths, nil
 		}
-		paths = append(paths, string(utf16.Decode(current)))
-		current = current[:0]
-		if len(paths) > MaxFilePaths {
+		if len(paths) >= MaxFilePaths {
 			return nil, errors.New("剪贴板文件数量超过 10000 项")
 		}
+		paths = append(paths, string(utf16.Decode(current)))
+		current = current[:0]
 	}
 	return nil, errors.New("文件剪贴板列表未完整结束")
 }

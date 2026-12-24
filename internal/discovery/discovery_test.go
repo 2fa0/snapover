@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,12 +34,12 @@ func TestOnlyPhysicalLANAddressesBecomeCandidates(t *testing.T) {
 		{"bad port", id, "192.168.1.20", 65536, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entry := &zeroconf.ServiceEntry{Port: tc.port, Text: []string{"id=" + tc.id, "name=Office\nPC", "platform=windows"}, AddrIPv4: []net.IP{net.ParseIP(tc.ip)}}
+			entry := &zeroconf.ServiceEntry{Port: tc.port, Text: []string{"id=" + tc.id, "name=Office\nPC", "platform=win\ndows" + strings.Repeat("x", 60)}, AddrIPv4: []net.IP{net.ParseIP(tc.ip)}}
 			dev, ok := parseEntry(entry, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", addrs)
 			if ok != tc.want {
 				t.Fatalf("candidate=%+v accepted=%v", dev, ok)
 			}
-			if ok && (dev.Name != "OfficePC" || dev.Addr != "192.168.1.20:47821") {
+			if ok && (dev.Name != "OfficePC" || dev.Addr != "192.168.1.20:47821" || strings.ContainsRune(dev.Platform, '\n') || len([]rune(dev.Platform)) != 48) {
 				t.Fatalf("bad metadata: %+v", dev)
 			}
 		})

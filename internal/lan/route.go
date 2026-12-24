@@ -108,7 +108,18 @@ func DialContext(ctx context.Context, ep Endpoint, enabled bool, timeout time.Du
 	if bind != nil {
 		d.LocalAddr = &net.TCPAddr{IP: bind}
 	}
-	conn, err := d.DialContext(ctx, "tcp", ep.Addr)
+	network := "tcp"
+	if ep.Route == RouteLAN {
+		host, _, _ := net.SplitHostPort(ep.Addr)
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			network = "tcp"
+		} else if ip != nil && ip.To4() == nil {
+			return nil, bind, errors.New("局域网连接仅支持 IPv4 地址")
+		} else {
+			network = "tcp4"
+		}
+	}
+	conn, err := d.DialContext(ctx, network, ep.Addr)
 	if err == nil {
 		route, routeErr := incomingRoute(LocalIP(conn), RemoteIP(conn), enabled, IPv4())
 		if routeErr != nil || route != ep.Route || (ep.Route == RouteTailscale && !LocalIP(conn).Equal(bind)) {

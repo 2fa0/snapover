@@ -20,7 +20,7 @@ func TestSegmentKeyIgnoresHostAddress(t *testing.T) {
 }
 
 func TestVirtualNames(t *testing.T) {
-	virtual := []string{"utun4", "clash", "Tailscale", "vEthernet (WSL)", "gpd0", "Cisco AnyConnect", "awdl0"}
+	virtual := []string{"utun4", "clash", "Tailscale", "vEthernet (WSL)", "gpd0", "Cisco AnyConnect", "awdl0", "VirtualBox Host-Only", "vnic0"}
 	physical := []string{"en0", "en1", "Ethernet", "Wi-Fi", "以太网"}
 	for _, name := range virtual {
 		if !Virtual(name) {
@@ -49,6 +49,14 @@ func TestAllowAndBind(t *testing.T) {
 	}
 	if !allowLocal(net.ParseIP("127.0.0.1"), ifaces) {
 		t.Fatal("loopback was rejected")
+	}
+	if !allowLocal(net.ParseIP("::1"), ifaces) {
+		t.Fatal("ipv6 loopback was rejected")
+	}
+	for _, ipv6 := range []string{"fe80::1", "fd7a:115c:a1e0::1", "2001:db8::1"} {
+		if allowLocal(net.ParseIP(ipv6), ifaces) {
+			t.Fatalf("non-loopback ipv6 %s was accepted", ipv6)
+		}
 	}
 	if got := bindIP("192.168.1.20", ifaces).String(); got != "192.168.1.5" {
 		t.Fatalf("same subnet bind = %s", got)

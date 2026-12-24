@@ -19,6 +19,7 @@ const (
 
 var ErrPairingStopped = errors.New("配对已结束，请在两台电脑上点击「添加设备」后重试")
 var ErrWrongPeer = errors.New("地址上的设备身份不符，请重新选择设备")
+var errPairPromoted = errors.New("配对已切换到优选连接")
 
 // PendingPair is tied to one TLS connection; stale buttons cannot approve another.
 type PendingPair struct {
@@ -34,9 +35,10 @@ type PendingPair struct {
 
 type pairRequest struct {
 	PendingPair
-	conn   *tls.Conn
-	choice chan bool
-	done   chan struct{}
+	conn     *tls.Conn
+	choice   chan bool
+	done     chan struct{}
+	promoted bool
 }
 
 // stop is called with authMu held, including when the peer has already sent
@@ -244,6 +246,9 @@ func (e *Engine) authorizePair(conn *tls.Conn, peer *identityResult, hello wire.
 		return false, ErrPairingStopped
 	}
 	if e.pendingPair != nil {
+		if promotion {
+			e.pendingPair.promoted = true
+		}
 		e.pendingPair.stop()
 	}
 	e.pairLast = now
@@ -258,12 +263,24 @@ func (e *Engine) authorizePair(conn *tls.Conn, peer *identityResult, hello wire.
 	e.authMu.Unlock()
 	defer func() {
 		e.authMu.Lock()
-		if e.pendingPair == p {
+		cleared := e.pendingPair == p
+		if cleared {
 			e.pendingPair = nil
 		}
 		e.authMu.Unlock()
-		e.notify(Notice{Kind: NoticePairing, Message: "", DialSeq: dialSeq})
+		if cleared {
+			e.notify(Notice{Kind: NoticePairing, Message: "", DialSeq: dialSeq})
+		}
 	}()
+	pairErr := func(fallback error) error {
+		e.authMu.Lock()
+		promoted := p.promoted
+		e.authMu.Unlock()
+		if promoted {
+			return errPairPromoted
+		}
+		return fallback
+	}
 	_ = conn.SetDeadline(p.Expires)
 	e.notify(Notice{Kind: NoticePairing, Message: "核对两台电脑的校验码后确认配对", PeerID: peer.id, PeerName: hello.Name, DialSeq: dialSeq})
 	// Read immediately so cancellation or rejection on the other computer
@@ -286,36 +303,36 @@ func (e *Engine) authorizePair(conn *tls.Conn, peer *identityResult, hello wire.
 	for {
 		select {
 		case <-p.done:
-			return false, ErrPairingStopped
+			return false, pairErr(ErrPairingStopped)
 		case err := <-remoteChoice:
 			if err != nil {
-				return false, fmt.Errorf("%w：对端拒绝、取消或连接断开", ErrPairingStopped)
+				return false, pairErr(fmt.Errorf("%w：对端拒绝、取消或连接断开", ErrPairingStopped))
 			}
 			remoteAccepted = true
 			remoteChoice = nil
 		case accept := <-p.choice:
 			if err := wire.WriteMsg(conn, wire.TypePairChoice, wire.PairChoice{Accept: accept}); err != nil {
-				return false, err
+				return false, pairErr(err)
 			}
 			if !accept {
-				return false, ErrPairingStopped
+				return false, pairErr(ErrPairingStopped)
 			}
 			e.notify(Notice{Kind: NoticePairing, Message: "已确认，等待另一台电脑确认", PeerID: peer.id, PeerName: hello.Name, DialSeq: dialSeq})
 			if !remoteAccepted {
 				select {
 				case <-p.done:
-					return false, ErrPairingStopped
+					return false, pairErr(ErrPairingStopped)
 				case err := <-remoteChoice:
 					if err != nil {
-						return false, fmt.Errorf("%w：对端拒绝、取消或连接断开", ErrPairingStopped)
+						return false, pairErr(fmt.Errorf("%w：对端拒绝、取消或连接断开", ErrPairingStopped))
 					}
 				case <-timer.C:
-					return false, fmt.Errorf("%w：确认超时", ErrPairingStopped)
+					return false, pairErr(fmt.Errorf("%w：确认超时", ErrPairingStopped))
 				}
 			}
 			return true, nil
 		case <-timer.C:
-			return false, fmt.Errorf("%w：确认超时", ErrPairingStopped)
+			return false, pairErr(fmt.Errorf("%w：确认超时", ErrPairingStopped))
 		}
 	}
 }

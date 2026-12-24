@@ -113,3 +113,31 @@ func TestDialContextCancellationAndRestrictedListener(t *testing.T) {
 		}
 	}
 }
+
+func TestDialContextRejectsNonLoopbackIPv6AndAllowsLoopback(t *testing.T) {
+	if conn, _, err := DialContext(context.Background(), Endpoint{Addr: "[fd7a:115c:a1e0::1]:47821", Route: RouteLAN}, false, time.Second); conn != nil || err == nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatalf("non-loopback IPv6 LAN dial should fail: %v", err)
+	}
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, _ := ln.Accept()
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}()
+	conn, bind, err := DialContext(context.Background(), Endpoint{Addr: ln.Addr().String(), Route: RouteLAN}, false, 2*time.Second)
+	if err != nil {
+		t.Fatalf("IPv6 loopback dial failed: %v", err)
+	}
+	defer conn.Close()
+	if bind != nil {
+		t.Fatalf("IPv6 loopback dial bound to %s", bind)
+	}
+}

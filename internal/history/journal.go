@@ -48,6 +48,9 @@ func (s *Store) journalPath() string { return filepath.Join(s.dir, "history.log"
 // A successful mutation is written to the log before callers remove its blobs.
 // Failed checkpoints leave the committed log intact and are retried later.
 func (s *Store) persistLocked(change historyChange) error {
+	if s.journalBroken != nil {
+		return fmt.Errorf("历史日志已损坏，拒绝继续写入：%w", s.journalBroken)
+	}
 	change.Sequence = s.sequence + 1
 	body, err := json.Marshal(change)
 	if err != nil {
@@ -68,11 +71,15 @@ func (s *Store) persistLocked(change historyChange) error {
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(header); err == nil {
-		_, err = f.Write(body)
+	if _, err = writeJournalFile(f, header); err == nil {
+		_, err = writeJournalFile(f, body)
 	}
 	if err != nil {
-		return errors.Join(err, f.Truncate(start))
+		if truncErr := truncateJournalFile(f, start); truncErr != nil {
+			s.journalBroken = errors.Join(err, truncErr)
+			return s.journalBroken
+		}
+		return err
 	}
 	s.sequence = change.Sequence
 	s.journalOps++
@@ -111,7 +118,11 @@ func (s *Store) rewindJournalLocked(f *os.File, start int64, sequence uint64) {
 	_ = syncFileData(f)
 }
 
-var syncFileData = func(f *os.File) error { return f.Sync() }
+var (
+	syncFileData        = func(f *os.File) error { return f.Sync() }
+	writeJournalFile    = func(f *os.File, b []byte) (int, error) { return f.Write(b) }
+	truncateJournalFile = func(f *os.File, size int64) error { return f.Truncate(size) }
+)
 
 func dirDurable(path string) bool {
 	err := syncDir(path)

@@ -15,12 +15,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
-	fileName    = "crash.log"
-	sessionName = "session.open"
-	rotateAt    = 1 << 20
+	fileName         = "crash.log"
+	sessionName      = "session.open"
+	rotateAt         = 1 << 20
+	rotateRetryAfter = 30 * time.Second
 )
 
 type event struct {
@@ -36,6 +38,7 @@ type logWriter struct {
 	stop, done   chan struct{}
 	size         int64
 	started      time.Time
+	nextRotate   time.Time
 }
 
 var (
@@ -53,7 +56,7 @@ func Install(dir string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(logDir, fileName)
-	rotated := rotate(path)
+	_, rotated := rotate(path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -165,7 +168,15 @@ func (w *logWriter) run() {
 	defer tick.Stop()
 	dirty := false
 	write := func(e event) {
-		if w.file != nil && (w.size >= rotateAt || w.expired()) {
+		if w.file == nil {
+			if time.Now().Before(w.nextRotate) {
+				if e.done != nil {
+					close(e.done)
+				}
+				return
+			}
+			w.reopen()
+		} else if (w.size >= rotateAt || w.expired()) && !time.Now().Before(w.nextRotate) {
 			w.rotate()
 		}
 		if w.file == nil {
@@ -229,15 +240,19 @@ func (w *logWriter) rotate() {
 	}
 	moved := false
 	if aged {
-		moved = renameAside(w.path, 0)
-		if moved {
-			_ = os.Remove(w.path + ".1")
-		}
+		moved = renameAside(w.path, maxBackupBytes+1)
 	} else {
-		moved = rotate(w.path)
+		moved, _ = rotate(w.path)
+	}
+	if moved {
+		w.started = time.Now()
+		w.nextRotate = time.Time{}
+	} else {
+		w.nextRotate = time.Now().Add(rotateRetryAfter)
 	}
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
+		w.nextRotate = time.Now().Add(rotateRetryAfter)
 		return
 	}
 	w.file = f
@@ -247,8 +262,21 @@ func (w *logWriter) rotate() {
 	} else {
 		w.size = 0
 	}
-	if moved {
-		w.started = time.Now()
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+}
+
+func (w *logWriter) reopen() {
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		w.nextRotate = time.Now().Add(rotateRetryAfter)
+		return
+	}
+	w.file = f
+	w.nextRotate = time.Time{}
+	if info, err := f.Stat(); err == nil {
+		w.size = info.Size()
+	} else {
+		w.size = 0
 	}
 	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 }
@@ -272,26 +300,28 @@ func writeSession(marker string) {
 
 func writef(format string, args ...any) { sendEvent(event{text: fmt.Sprintf(format, args...)}) }
 
-func rotate(path string) bool {
+func rotate(path string) (moved, keptBackup bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() < rotateAt {
-		return false
+		return false, false
 	}
 	if !renameAside(path, info.Size()) {
-		return false
+		return false, false
 	}
 	// An oversized file is moved aside and then deleted. Do not report that
 	// a backup was kept.
-	if _, err := os.Stat(path + ".1"); err != nil {
-		return false
-	}
-	return true
+	_, err = os.Stat(path + ".1")
+	return true, err == nil
 }
 
 func oneLine(msg string) string {
 	msg = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(msg, "\r", " "), "\n", " "))
 	if len(msg) > 400 {
-		msg = msg[:400] + "…"
+		cut := 400
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "…"
 	}
 	return msg
 }

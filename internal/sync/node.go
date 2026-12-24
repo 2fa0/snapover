@@ -7,15 +7,29 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/2fa0/snapover/internal/lan"
 )
 
+func listenNetwork(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err == nil {
+		if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+			return "tcp"
+		}
+		if strings.Contains(host, ":") {
+			return "tcp"
+		}
+	}
+	return "tcp4"
+}
+
 // Listen accepts peers until ctx is cancelled.
 func Listen(ctx context.Context, addr string, e *Engine) error {
-	ln, err := tls.Listen("tcp", addr, e.TLS)
+	ln, err := tls.Listen(listenNetwork(addr), addr, e.TLS)
 	if err != nil {
 		return err
 	}
@@ -238,14 +252,19 @@ func reconnect(ctx context.Context, target *DialTarget, e *Engine,
 	blocked := map[DialCandidate]bool{}
 	first := true
 	initialID := target.PeerID()
-	_, wasTrusted := e.Peers.Get(initialID)
+	wasTrusted := map[string]bool{}
+	if _, ok := e.Peers.Get(initialID); ok {
+		wasTrusted[initialID] = true
+	}
 	for ctx.Err() == nil {
 		peerID := target.PeerID()
 		_, trusted := e.Peers.Get(peerID)
-		if !trusted && (wasTrusted || (peerID != "" && peerID != initialID)) && !target.hasTrusted(e) {
+		if !trusted && (wasTrusted[peerID] || (peerID != "" && peerID != initialID)) && !target.hasTrusted(e) {
 			return
 		}
-		wasTrusted = wasTrusted || trusted || target.hasTrusted(e)
+		if trusted {
+			wasTrusted[peerID] = true
+		}
 		if e.Connected() {
 			backoff = time.Second
 			if !pause(ctx, 500*time.Millisecond) {
@@ -263,6 +282,13 @@ func reconnect(ctx context.Context, target *DialTarget, e *Engine,
 				candidates[i].PeerID = peerID
 			}
 		}
+		for _, cand := range candidates {
+			if cand.PeerID != "" {
+				if _, ok := e.Peers.Get(cand.PeerID); ok {
+					wasTrusted[cand.PeerID] = true
+				}
+			}
+		}
 		for candidate := range blocked {
 			if !slices.Contains(candidates, candidate) {
 				delete(blocked, candidate)
@@ -278,7 +304,7 @@ func reconnect(ctx context.Context, target *DialTarget, e *Engine,
 				id = peerID
 			}
 			if id != "" {
-				if _, ok := e.Peers.Get(id); !ok && wasTrusted {
+				if _, ok := e.Peers.Get(id); !ok && wasTrusted[id] {
 					continue
 				}
 			}

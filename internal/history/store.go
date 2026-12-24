@@ -73,23 +73,25 @@ type MatchRange struct {
 
 // Store keeps the newest clipboard items on disk.
 type Store struct {
-	mu           sync.Mutex
-	listMu       sync.RWMutex
-	listed       []Entry
-	listChanged  chan struct{}
-	openedMu     sync.Mutex
-	openedClosed bool
-	openedCopies map[string]stagedImage
-	openedTimer  *time.Timer
-	dir          string
-	entries      []Entry
-	sequence     uint64
-	journalOps   int
-	journalBytes int64
-	capacity     int64
-	contentSizes map[string]int64
-	fileEpoch    uint64
-	disabled     error
+	mu            sync.Mutex
+	listMu        sync.RWMutex
+	listed        []Entry
+	listChanged   chan struct{}
+	openedMu      sync.Mutex
+	openedClosed  bool
+	openedCopies  map[string]stagedImage
+	openedTimer   *time.Timer
+	dir           string
+	entries       []Entry
+	sequence      uint64
+	journalOps    int
+	journalBytes  int64
+	capacity      int64
+	contentSizes  map[string]int64
+	fileEpoch     uint64
+	pinning       map[string]bool
+	journalBroken error
+	disabled      error
 }
 
 func Open(dir string) (*Store, error) {
@@ -162,13 +164,17 @@ func Open(dir string) (*Store, error) {
 	}
 	// Old snapshots have no pin keys. Journal the assignments using the
 	// existing pin operation, which older versions can still replay.
+	savedCapacity := s.capacity
+	s.capacity = 0
 	for _, entry := range s.entries {
 		if entry.Pinned && entry.PinKey == 0 && (entry.Kind == string(clip.KindText) || entry.Kind == string(clip.KindImage)) && s.freePinKey() != 0 {
 			if err := s.SetPinned(entry.ID, true); err != nil {
+				s.capacity = savedCapacity
 				return nil, err
 			}
 		}
 	}
+	s.capacity = savedCapacity
 	if migrated {
 		// Publish the new index only after every text body is safely on disk.
 		if err := s.saveLocked(); err != nil {
@@ -230,7 +236,9 @@ func (s *Store) add(dir, peer string, item clip.Item, pinned bool, note string) 
 		thumb := item.Thumbnail
 		if len(thumb) > 0 {
 			entry.ThumbFile = id + ".png"
-			if err := os.WriteFile(filepath.Join(s.dir, "thumbs", entry.ThumbFile), thumb, 0o600); err != nil {
+			thumbPath := filepath.Join(s.dir, "thumbs", entry.ThumbFile)
+			if err := os.WriteFile(thumbPath, thumb, 0o600); err != nil {
+				_ = os.Remove(thumbPath)
 				entry.ThumbFile = ""
 			}
 		}
@@ -474,19 +482,31 @@ func (s *Store) SetPinnedContext(ctx context.Context, id string, on bool) error 
 		return err
 	}
 	var snapshot []string
+	var pinning bool
 	if on {
 		s.mu.Lock()
 		entry, ok := s.findLocked(id)
 		var budget int64 = DefaultMaxBytes
 		var budgetErr error
-		if ok && s.capacity > 0 {
-			pinnedBytes, err := s.otherPinnedBytesLocked(id)
-			if err != nil {
-				budgetErr = err
-			} else if rem := s.capacity - pinnedBytes; rem <= 0 {
-				budgetErr = errors.New("历史容量不足，未保存本条内容，请提高上限或清理置顶记录")
-			} else if rem < budget {
-				budget = rem
+		if ok {
+			if s.pinning[id] {
+				budgetErr = errors.New("正在置顶该记录，请稍候")
+			} else if s.capacity > 0 {
+				pinnedBytes, err := s.otherPinnedBytesLocked(id)
+				if err != nil {
+					budgetErr = err
+				} else if rem := s.capacity - pinnedBytes; rem <= 0 {
+					budgetErr = errors.New("历史容量不足，未保存本条内容，请提高上限或清理置顶记录")
+				} else if rem < budget {
+					budget = rem
+				}
+			}
+			if budgetErr == nil && entry.Kind == string(clip.KindFiles) && !HasFileSnapshot(entry) {
+				if s.pinning == nil {
+					s.pinning = make(map[string]bool)
+				}
+				s.pinning[id] = true
+				pinning = true
 			}
 		}
 		s.mu.Unlock()
@@ -496,7 +516,12 @@ func (s *Store) SetPinnedContext(ctx context.Context, id string, on bool) error 
 		if budgetErr != nil {
 			return budgetErr
 		}
-		if entry.Kind == string(clip.KindFiles) && !HasFileSnapshot(entry) {
+		if pinning {
+			defer func() {
+				s.mu.Lock()
+				delete(s.pinning, id)
+				s.mu.Unlock()
+			}()
 			copied, err := s.snapshotPinnedFiles(ctx, id, ActiveFilePaths(entry), budget)
 			if err != nil {
 				return err

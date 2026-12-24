@@ -2,6 +2,7 @@ package identity
 
 import (
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -32,7 +33,7 @@ func TestLoadOrCreateStable(t *testing.T) {
 
 func TestLoadOrCreateHealsBrokenIdentity(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
+		name    string
 		breakFn func(t *testing.T, dir string)
 	}{
 		{
@@ -90,5 +91,45 @@ func TestLoadOrCreateHealsBrokenIdentity(t *testing.T) {
 				t.Fatalf("healed identity not stable: %s -> %s", healed, again)
 			}
 		})
+	}
+}
+
+func TestLoadOrCreateTightensPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	dir := t.TempDir()
+	first, err := LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idDir := dir + "/identity"
+	keyPath := idDir + "/key.pem"
+	if err := os.Chmod(idDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keyPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.DeviceID != first.DeviceID {
+		t.Fatalf("identity changed: %s -> %s", first.DeviceID, second.DeviceID)
+	}
+	dirInfo, err := os.Stat(idDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode = %o, want 0700", dirInfo.Mode().Perm())
+	}
+	keyInfo, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keyInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %o, want 0600", keyInfo.Mode().Perm())
 	}
 }

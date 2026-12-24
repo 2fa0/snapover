@@ -223,29 +223,30 @@ func (s *Store) backupRecord(e Entry) (backupRecord, error) {
 	return record, nil
 }
 
-func readBackupRecord(f *zip.File, prepare bool) (backupRecord, clip.Item, error) {
+func readBackupRecord(f *zip.File, prepare bool) (backupRecord, clip.Item, int64, error) {
 	var record backupRecord
 	if f.UncompressedSize64 > backupRecordLimit {
-		return record, clip.Item{}, errors.New("备份记录超过大小上限")
+		return record, clip.Item{}, 0, errors.New("备份记录超过大小上限")
 	}
 	r, err := f.Open()
 	if err != nil {
-		return record, clip.Item{}, err
+		return record, clip.Item{}, 0, err
 	}
 	defer r.Close()
 	raw, err := io.ReadAll(io.LimitReader(r, backupRecordLimit+1))
 	if err != nil {
-		return record, clip.Item{}, err
+		return record, clip.Item{}, 0, err
 	}
-	if len(raw) > backupRecordLimit {
-		return record, clip.Item{}, errors.New("备份记录超过大小上限")
+	readBytes := int64(len(raw))
+	if readBytes > backupRecordLimit {
+		return record, clip.Item{}, readBytes, errors.New("备份记录超过大小上限")
 	}
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return record, clip.Item{}, err
+		return record, clip.Item{}, readBytes, err
 	}
 	if record.Text64 != nil {
 		if record.Kind != string(clip.KindText) || record.Text != "" || len(record.Text64) > clip.MaxTextBytes || !utf8.Valid(record.Text64) {
-			return record, clip.Item{}, errors.New("备份文本无效")
+			return record, clip.Item{}, readBytes, errors.New("备份文本无效")
 		}
 		record.Text = string(record.Text64)
 		record.Text64 = nil
@@ -254,12 +255,12 @@ func readBackupRecord(f *zip.File, prepare bool) (backupRecord, clip.Item, error
 	switch record.Kind {
 	case string(clip.KindText):
 		if len(record.PNG) != 0 {
-			return record, item, errors.New("文本备份含无效图片字段")
+			return record, item, readBytes, errors.New("文本备份含无效图片字段")
 		}
 		item, err = clip.FromText(record.Text)
 	case string(clip.KindImage):
 		if len(record.PNG) > clip.MaxImageBytes {
-			return record, item, errors.New("备份图片超过大小上限")
+			return record, item, readBytes, errors.New("备份图片超过大小上限")
 		}
 		if prepare {
 			item, err = clip.FromPNG(record.PNG)
@@ -271,7 +272,7 @@ func readBackupRecord(f *zip.File, prepare bool) (backupRecord, clip.Item, error
 		err = errors.New("备份含不支持的记录类型")
 	}
 	item.ReleaseDecoded()
-	return record, item, err
+	return record, item, readBytes, err
 }
 
 // ImportPinned validates the whole archive before appending. Disk failures may
@@ -302,20 +303,21 @@ func (s *Store) ImportPinned(ctx context.Context, path string) (int, error) {
 		if f.UncompressedSize64 > backupRecordLimit {
 			return 0, errors.New("备份记录超过大小上限")
 		}
-		total += f.UncompressedSize64
-		if total > backupTotalLimit {
-			return 0, errors.New("备份超过 1 GiB 上限")
-		}
-		if _, _, err := readBackupRecord(f, false); err != nil {
+		_, _, n, err := readBackupRecord(f, false)
+		if err != nil {
 			return 0, err
 		}
+		if n < 0 || uint64(n) > backupTotalLimit-total {
+			return 0, errors.New("备份超过 1 GiB 上限")
+		}
+		total += uint64(n)
 	}
 	n := 0
 	for _, f := range z.File[1:] {
 		if err := ctx.Err(); err != nil {
 			return n, err
 		}
-		record, item, err := readBackupRecord(f, true)
+		record, item, _, err := readBackupRecord(f, true)
 		if err != nil {
 			return n, err
 		}

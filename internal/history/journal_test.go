@@ -215,3 +215,47 @@ func TestJournalCheckpointAndRetryAfterFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestJournalWriteAndTruncateFailureBlocksFurtherWrites(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := clip.FromText("first")
+	if _, err := s.Add(DirLocal, "", first); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.journalPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWrite, oldTrunc := writeJournalFile, truncateJournalFile
+	t.Cleanup(func() {
+		writeJournalFile = oldWrite
+		truncateJournalFile = oldTrunc
+	})
+	writeJournalFile = func(f *os.File, b []byte) (int, error) {
+		return 0, errors.New("write failed")
+	}
+	truncateJournalFile = func(f *os.File, size int64) error {
+		return errors.New("truncate failed")
+	}
+	second, _ := clip.FromText("second")
+	if _, err := s.Add(DirLocal, "", second); err == nil {
+		t.Fatal("expected write+truncate failure")
+	}
+	// Restore file ops; the store must still refuse further appends until reopened.
+	writeJournalFile = oldWrite
+	truncateJournalFile = oldTrunc
+	third, _ := clip.FromText("third")
+	if _, err := s.Add(DirLocal, "", third); err == nil {
+		t.Fatal("expected subsequent write to be rejected after broken journal")
+	}
+	after, err := os.ReadFile(s.journalPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("broken journal accepted additional bytes")
+	}
+}

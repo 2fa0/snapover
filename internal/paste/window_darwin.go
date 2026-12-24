@@ -30,13 +30,13 @@ func (t Target) WindowBounds() (Rectangle, bool) {
 		}
 	}
 	defer axRelease(win)
+	return axWindowFrame(win, deadline)
+}
+
+func axWindowFrame(win uintptr, deadline time.Time) (Rectangle, bool) {
 	if !setAXTimeout(win, deadline) {
 		return Rectangle{}, false
 	}
-	return axWindowFrame(win)
-}
-
-func axWindowFrame(win uintptr) (Rectangle, bool) {
 	var frame uintptr
 	if axCopyAttribute(win, uintptr(nsString("AXFrame")), &frame) == 0 && frame != 0 {
 		defer axRelease(frame)
@@ -45,11 +45,17 @@ func axWindowFrame(win uintptr) (Rectangle, bool) {
 			return axFiniteRect(rect)
 		}
 	}
+	if !setAXTimeout(win, deadline) {
+		return Rectangle{}, false
+	}
 	var posRef, sizeRef uintptr
 	if axCopyAttribute(win, uintptr(nsString("AXPosition")), &posRef) != 0 || posRef == 0 {
 		return Rectangle{}, false
 	}
 	defer axRelease(posRef)
+	if !setAXTimeout(win, deadline) {
+		return Rectangle{}, false
+	}
 	if axCopyAttribute(win, uintptr(nsString("AXSize")), &sizeRef) != 0 || sizeRef == 0 {
 		return Rectangle{}, false
 	}

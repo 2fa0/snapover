@@ -291,3 +291,38 @@ func TestReconnectIsolatesIdentityMismatchPerCandidate(t *testing.T) {
 		t.Fatalf("one stale identity blocked the valid candidate: %v", attempts)
 	}
 }
+
+func TestReconnectTracksTrustPerPeerForMixedCandidates(t *testing.T) {
+	e := reconnectEngine(t)
+	ep := lan.Endpoint{Addr: "192.168.1.10:47821", Route: lan.RouteLAN}
+	otherEP := lan.Endpoint{Addr: "192.168.1.20:47821", Route: lan.RouteLAN}
+	target := NewDialTarget("selected", 0, nil)
+	target.UpdateCandidates([]DialCandidate{
+		{PeerID: "selected", Endpoint: ep},
+		{PeerID: "untrusted", Endpoint: otherEP},
+	})
+	var attempts []string
+	reconnect(context.Background(), target, e, func(_ context.Context, _ lan.Endpoint, id string, _ *Engine) error {
+		attempts = append(attempts, id)
+		return errors.New("offline")
+	}, func(context.Context, time.Duration) bool {
+		return false
+	})
+	if !reflect.DeepEqual(attempts, []string{"selected", "untrusted"}) {
+		t.Fatalf("mixed candidate skipped untrusted peer: %v", attempts)
+	}
+}
+
+func TestListenNetwork(t *testing.T) {
+	for _, tc := range []struct{ addr, want string }{
+		{":47821", "tcp4"},
+		{"0.0.0.0:47821", "tcp4"},
+		{"127.0.0.1:0", "tcp4"},
+		{"[::1]:0", "tcp"},
+		{"[::]:47821", "tcp"},
+	} {
+		if got := listenNetwork(tc.addr); got != tc.want {
+			t.Errorf("listenNetwork(%q) = %q, want %q", tc.addr, got, tc.want)
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/2fa0/snapover/internal/atomicfile"
@@ -85,6 +86,8 @@ func load(dir string) (*Identity, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
+	tightenPermissions(dir, 0o700)
+	tightenPermissions(keyPath, 0o600)
 	return &Identity{
 		Dir:         dir,
 		DeviceID:    id,
@@ -92,6 +95,19 @@ func load(dir string) (*Identity, bool, error) {
 		Certificate: leaf,
 		TLS:         pair,
 	}, false, nil
+}
+
+func tightenPermissions(path string, mode os.FileMode) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		_ = os.Chmod(path, mode)
+	}
 }
 
 func quarantineBrokenPair(dir string) error {

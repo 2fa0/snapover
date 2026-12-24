@@ -266,6 +266,60 @@ func TestSimultaneousPairingUsesSameConnection(t *testing.T) {
 	await(t, func() bool { return a.Connected() && b.Connected() })
 }
 
+func TestSimultaneousPairingPromotionSkipsErrorAndClearNotice(t *testing.T) {
+	left, right := newIdentities(t)
+	a, b := engineFor(t, left, &memBoard{}), engineFor(t, right, &memBoard{})
+	if a.LocalID > b.LocalID {
+		a, b = b, a
+		left, right = right, left
+	}
+	notices := make(chan Notice, 32)
+	a.OnNotice = func(n Notice) error {
+		notices <- n
+		return nil
+	}
+	a.SetPairing(true)
+	b.SetPairing(true)
+	_, _, first := startPair(t, a, b, left, right) // larger id dials: loses
+	oldA, _ := awaitRequests(t, a, b)
+	// Drain initial prompt notices before promotion.
+	for len(notices) > 0 {
+		<-notices
+	}
+	_, _, _ = startPair(t, b, a, right, left) // smaller id dials: wins
+	await(t, func() bool {
+		pa, ok := a.PendingPair()
+		return ok && pa.Token != oldA.Token
+	})
+	var gotPromoted bool
+	for range 2 {
+		select {
+		case err := <-first:
+			if errors.Is(err, errPairPromoted) {
+				gotPromoted = true
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("losing pairing attempt did not exit")
+		}
+	}
+	if !gotPromoted {
+		t.Fatal("losing side did not return errPairPromoted")
+	}
+	for len(notices) > 0 {
+		n := <-notices
+		if n.Kind == NoticeError {
+			t.Fatalf("promoted connection emitted error notice: %+v", n)
+		}
+		if n.Kind == NoticePairing && n.Message == "" {
+			t.Fatalf("promoted connection cleared active pairing prompt: %+v", n)
+		}
+	}
+	pa, pb := awaitRequests(t, a, b)
+	a.ConfirmPair(pa.Token, true)
+	b.ConfirmPair(pb.Token, true)
+	await(t, func() bool { return a.Connected() && b.Connected() })
+}
+
 func TestPairReadyDisconnectDoesNotPersistTrust(t *testing.T) {
 	left, right := newIdentities(t)
 	a := engineFor(t, left, &memBoard{})

@@ -23,6 +23,9 @@ var (
 // Out-of-context callbacks use the registering thread's existing MyGo loop.
 // Register and stop on that same main thread.
 func WatchForeground(changed func()) (stop func(), err error) {
+	if changed == nil {
+		return func() {}, nil
+	}
 	const eventSystemForeground = 3
 	const skipOwnProcess = 2
 	hook, _, nativeErr := procSetWinEventHook.Call(eventSystemForeground, eventSystemForeground,
@@ -32,7 +35,7 @@ func WatchForeground(changed func()) (stop func(), err error) {
 	}
 	foregroundWatches[hook] = changed
 	return func() {
-		if foregroundWatches[hook] != nil {
+		if _, ok := foregroundWatches[hook]; ok {
 			procUnhookWinEvent.Call(hook)
 			delete(foregroundWatches, hook)
 		}

@@ -199,9 +199,9 @@ func TestPinnedBackupMoreThanThousand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer z.Close()
-	record, _, err := readBackupRecord(z.File[1], false)
-	if err != nil || record.Text != source.pinnedEntries()[0].Text {
-		t.Fatal(record, err)
+	record, _, n, err := readBackupRecord(z.File[1], false)
+	if err != nil || n <= 0 || record.Text != source.pinnedEntries()[0].Text {
+		t.Fatal(record, n, err)
 	}
 }
 
@@ -295,7 +295,7 @@ func TestBackupValidationDoesNotBuildImageMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer z.Close()
-	_, item, err := readBackupRecord(z.File[1], false)
+	_, item, _, err := readBackupRecord(z.File[1], false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestEscapedTextBackupRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer z.Close()
-			_, got, err := readBackupRecord(z.File[1], false)
+			_, got, _, err := readBackupRecord(z.File[1], false)
 			if err != nil || got.Text != text {
 				t.Fatal("text did not round trip", err)
 			}

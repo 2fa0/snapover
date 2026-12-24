@@ -123,6 +123,7 @@ type resumeEntry struct {
 	file  *fileReceive
 	saved string
 	timer *time.Timer
+	at    time.Time
 }
 
 // At most eight partial/completed transfers are retained, for fifteen minutes.
@@ -152,18 +153,25 @@ func (r *resumeFiles) put(peer string, f *fileReceive, saved string) {
 		if old.file != f && old.saved == "" {
 			old.file.abort()
 		}
+		delete(r.entries, key)
 	}
 	if len(r.entries) >= 8 {
+		var oldestKey string
+		var oldest *resumeEntry
 		for k, old := range r.entries {
-			old.timer.Stop()
-			if old.saved == "" {
-				old.file.abort()
+			if oldest == nil || old.at.Before(oldest.at) {
+				oldestKey, oldest = k, old
 			}
-			delete(r.entries, k)
-			break
+		}
+		if oldest != nil {
+			oldest.timer.Stop()
+			if oldest.saved == "" {
+				oldest.file.abort()
+			}
+			delete(r.entries, oldestKey)
 		}
 	}
-	entry := &resumeEntry{file: f, saved: saved}
+	entry := &resumeEntry{file: f, saved: saved, at: time.Now()}
 	r.entries[key] = entry
 	entry.timer = time.AfterFunc(resumeWait, func() {
 		r.mu.Lock()
