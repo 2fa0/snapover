@@ -34,7 +34,7 @@
 
 ---
 
-## 为什么需要 Snapover
+## 为什么需要 Snapover?
 
 苹果的通用剪贴板只在自家设备之间生效。一旦桌上同时摆着一台 Mac 和一台 Windows，想在这边复制、去那边粘贴，系统就帮不上忙了。
 
@@ -62,7 +62,7 @@ Snapover 省掉的正是中间这些动作。两台电脑连上同一个局域�
 
 <br>
 
-- **macOS**：目前使用 ad-hoc 签名，尚未公证。右键 `Snapover.app` 选择「打开」，或执行 `xattr -cr /Applications/Snapover.app`。没有 Developer ID 时，安装包只能在打包那台 Mac 上直接打开。系统请求「本地网络」权限时请允许。
+- **macOS**：使用固定自签名证书，尚未经过 Apple 公证。首次打开请右键 `Snapover.app` 选择「打开」，或执行 `xattr -cr /Applications/Snapover.app`。从早期 ad-hoc 版本升级到 `0.13.1` 后需重新授予一次「辅助功能」权限，之后使用同一证书更新即可保留。系统请求「本地网络」权限时请允许。
 - **Windows**：尚未进行代码签名，SmartScreen 可能需要选择「更多信息 → 仍要运行」。防火墙需放行入站 TCP `47821`，自动发现还需要 UDP `5353`；配对前可在「连接设备」页一键添加防火墙规则。
 
 </details>

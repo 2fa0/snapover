@@ -62,7 +62,7 @@ Download the package from [Releases](https://github.com/2fa0/snapover/releases/l
 
 <br>
 
-- **macOS:** builds are currently ad-hoc signed and not notarised. Right-click `Snapover.app` and choose **Open**, or run `xattr -cr /Applications/Snapover.app`. Without a Developer ID, a build opens directly only on the Mac that produced it. Allow **Local Network** access when macOS asks.
+- **macOS:** builds use a fixed self-signed certificate and are not notarised by Apple. On first launch, right-click `Snapover.app` and choose **Open**, or run `xattr -cr /Applications/Snapover.app`. When upgrading from an earlier ad-hoc build to `0.13.1`, grant **Accessibility** permission once; subsequent updates signed with the same certificate keep it. Allow **Local Network** access when macOS asks.
 - **Windows:** builds are not code signed, so SmartScreen may require **More info → Run anyway**. Allow inbound TCP `47821`; automatic discovery also uses UDP `5353`. The **Devices** page can add the firewall rule before pairing.
 
 </details>
