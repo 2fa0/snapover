@@ -193,7 +193,7 @@ func main() {
 			peerAddr = ""
 		}
 		if *sendFile != "" {
-			log.Info("单机模式已开启，忽略 -send-file", "file", *sendFile)
+			log.Info("单机模式已开启，忽略 -send-file")
 		}
 	}
 	historyCapacityErr := hist.SetCapacity(int64(cfg.Values.HistoryMaxMB) << 20)

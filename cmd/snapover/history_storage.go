@@ -73,7 +73,7 @@ func (a *app) historyStorageSettings(c *ui.Context) {
 	if !a.historyUsageValid && a.historyUsagePending == nil && !busy {
 		results := make(chan historyUsageResult, 1)
 		a.historyUsagePending = results
-		store, version := a.hist, a.historyUsageVersion
+		store, version := a.historyStore(), a.historyUsageVersion
 		go func() { usage, err := store.Usage(); results <- historyUsageResult{usage, version, err} }()
 	}
 	if a.historyUsagePending != nil || a.historyCleanupPending != nil {
@@ -137,7 +137,7 @@ func (a *app) saveHistoryCapacity() {
 }
 
 func (a *app) startHistoryCleanup(clear bool, limit int64) {
-	store := a.hist
+	store := a.historyStore()
 	message := "历史容量上限已应用，超限的未置顶记录已清理"
 	if clear {
 		message = "已清理全部未置顶历史"

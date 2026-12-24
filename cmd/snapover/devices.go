@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"runtime"
 	"time"
 
 	"github.com/2fa0/snapover/internal/clip"
@@ -41,13 +42,13 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 		})
 		a.networkHelp(c)
 		if !adding && !waiting {
-			if press(ui.PrimaryButton(c, a.tr("添加设备"))).Clicked() {
+			if capsulePrimaryButton(c, tabPlusIcon, a.tr("添加设备"), false).Clicked() {
 				a.engine.SetPairing(true)
 				a.pairSearchStarted = time.Now()
 				a.retryDiscovery()
 				a.status = "正在添加设备"
 			}
-		} else if ui.Button(c, a.tr("取消添加")).Clicked() {
+		} else if capsulePillButton(c, a.tr("取消添加"), false, false).Clicked() {
 			a.engine.SetPairing(false)
 			if !a.isPaired(a.targetPeerID) {
 				a.stopDial()
@@ -60,6 +61,10 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 		return
 	}
 	a.networkSetupHint(c)
+
+	if len(a.devices) > 0 {
+		a.deviceTopologyCard(c)
+	}
 
 	if len(a.devices) > 0 {
 		settingsGroup(c, a.tr("已配对设备"), func() {
@@ -82,10 +87,10 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 						}
 						statusLabel(c, a.tr(state), color, pending)
 						endpoints := dev.Peer.Endpoints(a.allowTailscale)
-						if !online && ui.Button(c, a.tr("连接")).Disabled(len(endpoints) == 0).Clicked() {
+						if !online && capsulePillButton(c, a.tr("连接"), false, len(endpoints) == 0).Clicked() {
 							a.connectDevice(dev.ID, endpoints[0].Addr)
 						}
-						if ui.Button(c, a.tr("详情")).Clicked() {
+						if capsulePillButton(c, a.tr("详情"), false, false).Clicked() {
 							if a.deviceDetails == dev.ID {
 								a.deviceDetails = ""
 							} else {
@@ -103,7 +108,11 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 							a.tailscaleDeviceAddress(c, dev)
 							ui.Column(c).Gap(4).Children(func() {
 								ui.Text(c, a.tr("证书指纹")).FontSize(12).TextColor(t.TextMuted)
-								ui.Text(c, identity.FormatFingerprint(dev.Peer.Fingerprint)).Selectable().FontSize(12).FontFeatures("tnum")
+								fp := identity.FormatFingerprint(dev.Peer.Fingerprint)
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, fp).Selectable().FontSize(12).FontFeatures("tnum").Grow(1).MinWidth(0)
+									a.copyValueButton(c, "fp-"+dev.ID, fp, a.tr("复制"))
+								})
 							})
 							if a.confirmRemove == dev.ID {
 								ui.Row(c).Gap(8).Children(func() {
@@ -172,11 +181,11 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 						ui.Text(c, a.tr("暂未发现其他电脑")).TextColor(t.TextMuted)
 					}
 					ui.Spacer(c)
-					if ui.Button(c, a.tr("重新搜索")).Disabled(remaining > 0 && a.discoveryMessage == "").Clicked() {
+					if capsulePillButton(c, a.tr("重新搜索"), false, remaining > 0 && a.discoveryMessage == "").Clicked() {
 						a.pairSearchStarted = time.Now()
 						a.retryDiscovery()
 					}
-					if !a.showAddress && ui.Button(c, a.tr("手填地址")).Clicked() {
+					if !a.showAddress && capsulePillButton(c, a.tr("手填地址"), false, false).Clicked() {
 						a.showAddress = true
 					}
 				})
@@ -192,7 +201,7 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 			if (len(a.devices) == 0 || adding) && a.addressRoute == 0 {
 				for _, addr := range addrs {
 					if !addr.Virtual {
-						kv(c, a.tr("本机地址"), net.JoinHostPort(addr.IP.String(), portOf(a.listen)))
+						a.kvCopy(c, a.tr("本机地址"), net.JoinHostPort(addr.IP.String(), portOf(a.listen)))
 					}
 				}
 			}
@@ -201,10 +210,10 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 				placeholder = a.tr("100.x.y.z，端口可省略")
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
-				ui.Segmented(c, &a.addressRoute, a.tr("局域网"), "Tailscale").Label(a.tr("连接方式")).Shrink(0)
+				capsuleSegmented(c, &a.addressRoute, a.tr("连接方式"), a.tr("局域网"), "Tailscale")
 				submit := ui.TextInput(c.Key("peer"), &a.peer).Label(a.tr("对端地址")).
 					Placeholder(placeholder).Grow(1).MinWidth(180).Submitted()
-				if ui.Button(c, a.tr("连接地址")).Shrink(0).Clicked() || submit {
+				if capsulePillButton(c, a.tr("连接地址"), false, false).Clicked() || submit {
 					a.connectAddress()
 				}
 			})
@@ -222,19 +231,104 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 					if a.confirm {
 						label = a.tr("确认解除全部配对")
 					}
-					if ui.Button(c, label).TextColor(t.Danger).Clicked() {
+					if capsulePillButton(c, label, true, false).Clicked() {
 						if !a.confirm {
 							a.confirm = true
 						} else {
 							a.clearPairs()
 						}
 					}
-					if a.confirm && ui.Button(c, a.tr("取消")).Clicked() {
+					if a.confirm && capsulePillButton(c, a.tr("取消"), false, false).Clicked() {
 						a.confirm = false
 					}
 				})
 			}
 		})
+	})
+}
+
+func localPlatformKey() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "macos"
+	case "windows":
+		return "windows"
+	default:
+		return ""
+	}
+}
+
+// deviceTopologyCard summarizes the single active peer link at a glance: local
+// computer on the left, live route pill in the middle, peer on the right.
+func (a *app) deviceTopologyCard(c *ui.Context) {
+	t := c.Theme()
+	link, up := a.engine.Link()
+	connecting := !up && a.dialCancel != nil
+	peerName := a.tr("未连接设备")
+	peerPlatform := ""
+	if up {
+		peerName = a.displayName(link.Name, link.ID)
+		peerPlatform = link.Platform
+	} else if len(a.devices) > 0 {
+		target := a.devices[0]
+		for _, dev := range a.devices {
+			if dev.ID == a.targetPeerID {
+				target = dev
+				break
+			}
+		}
+		peerName = a.displayName(target.Peer.Name, target.ID)
+		peerPlatform = target.Peer.Platform
+	}
+	dotColor := t.TextMuted
+	routeText := a.tr("离线")
+	if up {
+		dotColor = t.Success
+		routeText = a.tr(link.Route.Label())
+	} else if connecting {
+		dotColor = t.Accent
+		routeText = a.tr("正在连接")
+	}
+
+	nodeBox := func(key string, icon *ui.SVG, name string, highlighted bool) {
+		ui.Column(c.Key(key)).Width(124).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+			ring := ui.Column(c).Size(46, 46).Radius(23).
+				AlignItems(ui.Center).Justify(ui.Center)
+			iconColor := t.TextMuted
+			if highlighted {
+				ring.Background(t.Success.Alpha(0.10)).Border(1.5, t.Success.Alpha(0.65))
+				iconColor = t.Success
+			} else {
+				ring.Background(t.Background).Border(1, t.Border)
+			}
+			ring.Children(func() {
+				ui.Icon(c, icon).FontSize(22).TextColor(iconColor)
+			})
+			ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(t.Text).
+				TextAlign(ui.Center).SingleLine().MaxWidth(124).Tooltip(name)
+		})
+	}
+
+	lineColor := t.Border
+	if up {
+		lineColor = t.Success.Alpha(0.50)
+	} else if connecting {
+		lineColor = t.Accent.Alpha(0.45)
+	}
+
+	ui.Row(c.Key("device-topology")).AlignSelf(ui.Stretch).Padding(20, 24).Gap(12).
+		Radius(12).Border(1, t.Border).Background(t.Surface).AlignItems(ui.Center).Children(func() {
+		nodeBox("topo-local", platformIcon(localPlatformKey()), a.name, false)
+		ui.Row(c).Grow(1).MinWidth(80).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1).Height(1.5).Background(lineColor)
+			ui.Row(c).Padding(4, 10).Gap(6).Radius(999).
+				Background(t.Background).Border(1, lineColor).AlignItems(ui.Center).Shrink(0).Children(func() {
+				sidebarStatusDot(c, dotColor, connecting)
+				ui.Text(c, routeText).FontSize(11).FontWeight(500).TextColor(dotColor).SingleLine()
+			})
+			ui.Box(c).Grow(1).Height(1.5).Background(lineColor)
+		})
+		nodeBox("topo-peer", platformIcon(peerPlatform), peerName, up)
 	})
 }
 
@@ -253,10 +347,10 @@ func (a *app) broadcastSection(c *ui.Context, rows []segmentRow) {
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
 		ui.Text(c, a.tr("发现网段")).FontSize(13).FontWeight(500).TextColor(t.TextMuted).Grow(1)
-		if ui.Button(c, a.tr("全选")).Disabled(sel.All()).Clicked() {
+		if capsulePillButton(c, a.tr("全选"), false, sel.All()).Clicked() {
 			a.setDiscovery(discovery.SelectAll())
 		}
-		if ui.Button(c, a.tr("全不选")).Disabled(sel.Stopped()).Clicked() {
+		if capsulePillButton(c, a.tr("全不选"), false, sel.Stopped()).Clicked() {
 			a.setDiscovery(discovery.SelectNone(keys))
 		}
 	})
@@ -390,10 +484,10 @@ func (a *app) pairConfirmation(c *ui.Context, pending clipsync.PendingPair) {
 		}
 		ui.Text(c, a.tr("两台电脑上的六位码完全一致时，才在两端分别确认。"))
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if press(ui.PrimaryButton(c, a.tr("确认配对"))).Clicked() {
+			if capsulePrimaryButton(c, nil, a.tr("确认配对"), false).Clicked() {
 				a.engine.ConfirmPair(pending.Token, true)
 			}
-			if press(ui.Button(c, a.tr("拒绝配对"))).Clicked() {
+			if capsulePillButton(c, a.tr("拒绝配对"), false, false).Clicked() {
 				a.engine.ConfirmPair(pending.Token, false)
 			}
 		})
@@ -410,7 +504,7 @@ func (a *app) firstCopyCard(c *ui.Context, link clipsync.Link) {
 		Background(c.Theme().Surface).Border(1, c.Theme().Accent).Children(func() {
 		ui.Text(c, sample).FontSize(18).Bold()
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.PrimaryButton(c, a.tr("复制测试文本")).Clicked() {
+			if capsulePrimaryButton(c, tabCopyIcon, a.tr("复制测试文本"), false).Clicked() {
 				// A local write already goes through the clipboard watcher. Sending
 				// separately would duplicate the copy and bypass normal filtering.
 				item, err := clip.FromText(sample)

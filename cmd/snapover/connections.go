@@ -240,10 +240,10 @@ func (a *app) saveTailscaleSetting() {
 
 func (a *app) tailscaleDeviceAddress(c *ui.Context, dev clipsync.Device) {
 	if addr := dev.Peer.LANAddress(); addr != "" {
-		kv(c, a.tr("局域网地址"), addr)
+		a.kvCopy(c, a.tr("局域网地址"), addr)
 	}
 	if addr := dev.Peer.TailscaleAddr; addr != "" {
-		kv(c, a.tr("Tailscale 地址"), addr)
+		a.kvCopy(c, a.tr("Tailscale 地址"), addr)
 	}
 	if link, up := a.engine.Link(); up && link.ID == dev.ID {
 		kv(c, a.tr("当前连接"), a.tr(link.Route.Label()))

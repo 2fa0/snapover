@@ -15,6 +15,7 @@ import (
 	"github.com/2fa0/snapover/internal/localsend"
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
+	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -81,12 +82,13 @@ func (a *app) localSendConfig() localsend.Config {
 		pin = strings.TrimSpace(saved.LocalSendPIN)
 	}
 	return localsend.Config{
-		Alias:      alias,
-		Port:       saved.LocalSendPort,
-		PIN:        pin,
-		RequirePIN: saved.LocalSendRequirePIN,
-		AllowText:  !saved.LocalSendDisableText && !saved.PrivacyMode,
-		ReceiveDir: a.engine.ReceiveDir(),
+		Alias:       alias,
+		Port:        saved.LocalSendPort,
+		PIN:         pin,
+		RequirePIN:  saved.LocalSendRequirePIN,
+		AllowText:   !saved.LocalSendDisableText && !saved.PrivacyMode,
+		ReceiveDir:  a.engine.ReceiveDir(),
+		MaxFileSize: a.engine.FileLimit(),
 	}
 }
 
@@ -131,7 +133,7 @@ func (a *app) localSendSettings(c *ui.Context) {
 	})
 	cardDivider(c)
 	settingRow(c, a.tr("接收方式"), "", func() {
-		if ui.Segmented(c, &a.lsReceiveMode, a.tr("每次确认"), a.tr("PIN 保护")).Label(a.tr("LocalSend 接收方式")).Changed() {
+		if capsuleSegmented(c, &a.lsReceiveMode, a.tr("LocalSend 接收方式"), a.tr("每次确认"), a.tr("PIN 保护")).Changed() {
 			if a.lsReceiveMode == 0 {
 				a.applyLocalSendPIN()
 			} else if !a.cfg.Values.LocalSendRequirePIN {
@@ -355,19 +357,19 @@ func (a *app) localSendIncomingView(c *ui.Context) {
 		})
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-			if ui.Button(c, a.tr("拒绝")).Clicked() {
+			if capsulePillButton(c, a.tr("拒绝"), true, false).Clicked() {
 				a.resolveLocalSendIncoming(localsend.DecisionReject)
 			}
 			ui.Spacer(c)
 			if req.IsTextOnly {
-				if ui.Button(c, a.tr("存入历史")).Clicked() {
+				if capsulePillButton(c, a.tr("存入历史"), false, false).Clicked() {
 					a.resolveLocalSendIncoming(localsend.DecisionAccept)
 				}
-				if press(ui.PrimaryButton(c, a.tr("复制并存入"))).Clicked() {
+				if capsulePrimaryButton(c, tabCopyIcon, a.tr("复制并存入"), false).Clicked() {
 					a.resolveLocalSendIncoming(localsend.DecisionAcceptCopy)
 				}
 			} else {
-				if press(ui.PrimaryButton(c, a.tr("接收"))).Clicked() {
+				if capsulePrimaryButton(c, nil, a.tr("接收"), false).Clicked() {
 					a.resolveLocalSendIncoming(localsend.DecisionAccept)
 				}
 			}
@@ -408,7 +410,14 @@ func (a *app) receiveRemoteText(ctx context.Context, source, sender, text string
 		return err
 	}
 	item.SourceApp = source
-	if _, err := a.hist.Add(history.DirRemote, sender, item); err != nil {
+	var stillAllowed bool
+	mygo.RunOnMain(func() {
+		stillAllowed = enabled() && !a.privacyMode && !a.quitting && ctx.Err() == nil
+	})
+	if !stillAllowed {
+		return errors.New("当前不接收远程文本")
+	}
+	if _, err := a.historyStore().Add(history.DirRemote, sender, item); err != nil {
 		return fmt.Errorf("存入历史失败：%w", err)
 	}
 
@@ -515,6 +524,7 @@ func (a *app) clearLocalSendPIN() {
 
 func (a *app) selectLocalSendTarget(fingerprint string) {
 	a.lsTargetFP = fingerprint
+	a.webTargetID = ""
 	a.clearLocalSendPIN()
 	a.fileSent = false
 }
@@ -608,7 +618,7 @@ func (a *app) sendSelectedToLocalSend(peer localsend.Peer) {
 
 func (a *app) sendLocalSendContent(ctx context.Context, peer localsend.Peer, entry *history.Entry, paths []string, pin string) (int, int, error) {
 	if entry != nil {
-		item, err := a.hist.Item(entry.ID)
+		item, err := a.historyStore().Item(entry.ID)
 		if err != nil {
 			return 0, 0, fmt.Errorf("读取历史记录失败：%w", err)
 		}
@@ -681,23 +691,34 @@ func localSendPeerIcon(peer localsend.Peer) *ui.SVG {
 	}
 }
 
-func (a *app) filesTargetPicker(c *ui.Context, link clipsync.Link, online bool, selected *localsend.Peer) {
-	if (!online || a.lsHistoryEntry != nil) && len(a.lsPeers) == 0 {
+func (a *app) filesTargetPicker(c *ui.Context, link clipsync.Link, online bool, selected *localsend.Peer, webPhones []webclip.Phone, selectedWeb *webclip.Phone) {
+	if (!online || a.lsHistoryEntry != nil) && len(a.lsPeers) == 0 && len(webPhones) == 0 {
 		airDropEmptyTargets(c, a.tr("未发现附近 LocalSend 设备，请确认在同一局域网且对方版本为 1.9+"))
 		return
 	}
 	ui.Row(c.Key("ls-targets")).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
 		if online && a.lsHistoryEntry == nil {
-			isSelected := selected == nil && a.lsTargetFP == ""
+			isSelected := selected == nil && selectedWeb == nil && a.lsTargetFP == "" && a.webTargetID == ""
 			if airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), isSelected) {
 				a.selectLocalSendTarget("")
 			}
 		}
-		for _, peer := range a.lsPeers {
-			p := peer
-			isSelected := selected != nil && selected.Info.Fingerprint == p.Info.Fingerprint
-			if airDropTargetTile(c, "ls-"+p.Info.Fingerprint, localSendPeerIcon(p), p.DisplayName(), "LocalSend", isSelected) {
-				a.selectLocalSendTarget(p.Info.Fingerprint)
+		if a.lsEnabled {
+			for _, peer := range a.lsPeers {
+				p := peer
+				isSelected := selected != nil && selected.Info.Fingerprint == p.Info.Fingerprint
+				if airDropTargetTile(c, "ls-"+p.Info.Fingerprint, localSendPeerIcon(p), p.DisplayName(), "LocalSend", isSelected) {
+					a.selectLocalSendTarget(p.Info.Fingerprint)
+				}
+			}
+		}
+		if a.lsHistoryEntry == nil {
+			for _, phone := range webPhones {
+				p := phone
+				isSelected := selectedWeb != nil && selectedWeb.ID == p.ID
+				if airDropTargetTile(c, "web-"+p.ID, tabPhoneIcon, p.Address, a.tr("网页访问"), isSelected) {
+					a.selectWebTarget(p.ID)
+				}
 			}
 		}
 	})

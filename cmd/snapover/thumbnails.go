@@ -72,7 +72,7 @@ func (a *app) dispatchThumbnails() {
 			continue
 		}
 		a.thumbActive++
-		store, results, root := a.hist, a.thumbResults, a.root
+		store, results, root := a.historyStore(), a.thumbResults, a.root
 		go func() {
 			// Both the disk read and bitmap conversion happen outside the view.
 			raw, err := store.Thumb(r.id)

@@ -102,7 +102,7 @@ func (a *app) startDiskUsage() {
 	ctx, a.diskUsageCancel = context.WithCancel(ctx)
 	results := make(chan diskUsageResult, 1)
 	a.diskUsagePending = results
-	historyDir, receiveDir := a.hist.Dir(), a.engine.ReceiveDir()
+	historyDir, receiveDir := a.historyStore().Dir(), a.engine.ReceiveDir()
 	go func() {
 		result := diskUsageResult{receiveDir: receiveDir}
 		result.cache, result.cacheErr = directoryBytes(ctx, filepath.Join(filepath.Dir(historyDir), "clipboard-files"))
@@ -157,7 +157,7 @@ func (a *app) otherDiskUsageSettings(c *ui.Context) {
 					a.openReceiveFolder()
 				}
 				if a.diskUsageValid && a.diskUsage.backupCount > 0 && ui.Button(c, a.tr("整理历史备份")).Tooltip(a.tr("打开数据目录，查看 history.damaged-* 备份")).Clicked() {
-					dir := filepath.Dir(a.hist.Dir())
+					dir := filepath.Dir(a.historyStore().Dir())
 					go func() {
 						if err := mygo.Shell.OpenPath(dir); err != nil {
 							a.update(func() {

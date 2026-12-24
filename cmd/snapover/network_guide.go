@@ -56,6 +56,7 @@ type networkGuide struct {
 	autoExpanded    bool
 	showDiagnostics bool
 	openingSettings bool
+	exePath         string
 	message         string
 }
 
@@ -83,14 +84,14 @@ func (a *app) networkSetupHint(c *ui.Context) {
 		} else {
 			alertMessage(c, a.tr("允许 Snapover 查找另一台电脑"), a.tr("系统询问本地网络权限时，选择「允许」。"), infoIcon, t.Accent)
 		}
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.PrimaryButton(c, access).Disabled(a.openingNetworkSettings).Clicked() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if capsulePrimaryButton(c, nil, access, a.openingNetworkSettings).Clicked() {
 				a.openNetworkAccessSettings()
 			}
-			if ui.Button(c, a.tr("连接帮助")).Clicked() {
+			if capsulePillIconButton(c, helpIcon, a.tr("连接帮助"), false, false).Clicked() {
 				a.openNetworkGuide()
 			}
-			if ui.Button(c, a.tr("不再提示")).Clicked() {
+			if capsulePillButton(c, a.tr("不再提示"), false, false).Clicked() {
 				a.dismissNetworkGuide(kind)
 			}
 		})
@@ -123,7 +124,7 @@ func (a *app) networkHelp(c *ui.Context) {
 	if currentNetworkGuideKind == guideUnsupported || a.networkSetupShown() {
 		return
 	}
-	if ui.Button(c, a.tr("连接帮助")).Clicked() {
+	if capsulePillIconButton(c, helpIcon, a.tr("连接帮助"), false, false).Clicked() {
 		a.openNetworkGuide()
 	}
 }
@@ -155,7 +156,12 @@ func (a *app) openNetworkGuide() {
 		g.win.Focus()
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	parent := a.root
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	exePath, _ := os.Executable()
 	kind := currentNetworkGuideKind
 	g := &networkGuide{
 		app:             a,
@@ -164,6 +170,7 @@ func (a *app) openNetworkGuide() {
 		cancel:          cancel,
 		searchStarted:   time.Now(),
 		openedConnected: a.engine.Connected(),
+		exePath:         exePath,
 	}
 	win := mygo.NewWindow(a.placeOnWorkingDisplay(mygo.WindowOptions{
 		Title: a.tr("连接指引 · Snapover"), Width: 600, Height: 620,
@@ -218,89 +225,119 @@ func (g *networkGuide) view(c *ui.Context) {
 		return
 	}
 	a, t := g.app, c.Theme()
-	ui.Scroll(c).Fill().Padding(24).Gap(16).Background(t.Background).Children(func() {
-		ui.Text(c, a.tr("连接另一台电脑")).FontSize(22).Bold()
-		if count := len(a.discovered); count > 0 {
-			ui.Text(c, a.tr(fmt.Sprintf("已发现 %d 台电脑", count))).Bold()
-		} else if remaining := networkGuideSearchDelay - time.Since(g.searchStarted); remaining > 0 && a.discoveryMessage == "" {
-			ui.Text(c, a.tr("正在搜索同一网络内的电脑…")).Bold()
-			c.After(remaining)
-		} else {
-			ui.Text(c, a.tr("暂未发现其他电脑")).Bold()
-			if !g.autoExpanded {
-				g.showSettings, g.autoExpanded = true, true
-			}
-		}
-		if a.discoveryMessage != "" {
-			ui.Text(c, a.tr(a.discoveryMessage)).FontSize(12).TextColor(t.TextMuted)
-		}
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, a.tr("重新搜索")).Clicked() {
-				g.retry()
-			}
-			if ui.Button(c, a.tr("返回连接设备")).Clicked() {
-				a.reveal(pageDevices)
-			}
-		})
-		if g.kind == guideWindows {
-			g.windowsSettings(c)
-		} else if g.kind == guideMacLocalNetwork {
-			g.macSettings(c)
-		}
-		ui.Collapsible(c, a.tr("仍然无法连接？"), &g.showDiagnostics, func() {
-			ui.Column(c).Gap(8).Padding(0, 10).Children(func() {
-				ui.Text(c, a.tr("请在两台电脑上分别检查。访客 Wi-Fi 或网络隔离可能阻止电脑互相连接。"))
-				if g.kind == guideMacLocalNetwork {
-					ui.Text(c, a.tr("可以在「连接设备」中手填对端地址，绕过自动发现；仍需允许本地网络访问和防火墙连接。"))
-				} else {
-					ui.Text(c, a.tr("可以在「连接设备」中手填对端地址，绕过自动发现；仍需防火墙允许连接。"))
+	ui.Column(c).Fill().Background(t.Background).Children(func() {
+		ui.Scroll(c).Grow(1).FillWidth().ScrollbarInsets(0, 2, 0, 0).Children(func() {
+			ui.Column(c).FillWidth().Padding(24).Gap(16).Children(func() {
+				ui.Text(c, a.tr("连接另一台电脑")).FontSize(20).FontWeight(600)
+
+				// Discovery status card.
+				ui.Column(c.Key("guide-status")).AlignSelf(ui.Stretch).Radius(12).
+					Border(1, t.Border).Background(t.Surface).Padding(16).Gap(12).Children(func() {
+					statusText := a.tr("暂未发现其他电脑")
+					dotColor := t.TextMuted
+					pending := false
+					if count := len(a.discovered); count > 0 {
+						statusText = a.tr(fmt.Sprintf("已发现 %d 台电脑", count))
+						dotColor = t.Success
+					} else if remaining := networkGuideSearchDelay - time.Since(g.searchStarted); remaining > 0 && a.discoveryMessage == "" {
+						statusText = a.tr("正在搜索同一网络内的电脑…")
+						dotColor = t.Accent
+						pending = true
+						c.After(remaining)
+					} else if !g.autoExpanded {
+						g.showSettings, g.autoExpanded = true, true
+					}
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						sidebarStatusDot(c, dotColor, pending)
+						ui.Text(c, statusText).FontSize(14).FontWeight(600)
+					})
+					if a.discoveryMessage != "" {
+						ui.Text(c, a.tr(a.discoveryMessage)).FontSize(12).TextColor(t.TextMuted)
+					}
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if capsulePillButton(c, a.tr("重新搜索"), false, false).Clicked() {
+							g.retry()
+						}
+						if capsulePillButton(c, a.tr("返回连接设备"), false, false).Clicked() {
+							a.reveal(pageDevices)
+						}
+					})
+				})
+
+				if g.kind == guideWindows {
+					g.windowsSettings(c)
+				} else if g.kind == guideMacLocalNetwork {
+					g.macSettings(c)
 				}
-				ui.Text(c, a.tr(fmt.Sprintf("本机连接端口为 TCP %s，自动发现使用 UDP 5353。", portOf(a.listen)))).FontSize(12).TextColor(t.TextMuted)
+
+				settingCardDisclosure(c, a.tr("仍然无法连接？"), &g.showDiagnostics, func() {
+					ui.Column(c).Gap(8).Children(func() {
+						ui.Text(c, a.tr("请在两台电脑上分别检查。访客 Wi-Fi 或网络隔离可能阻止电脑互相连接。")).FontSize(13).LineHeight(1.5)
+						if g.kind == guideMacLocalNetwork {
+							ui.Text(c, a.tr("可以在「连接设备」中手填对端地址，绕过自动发现；仍需允许本地网络访问和防火墙连接。")).FontSize(13).LineHeight(1.5)
+						} else {
+							ui.Text(c, a.tr("可以在「连接设备」中手填对端地址，绕过自动发现；仍需防火墙允许连接。")).FontSize(13).LineHeight(1.5)
+						}
+						ui.Text(c, a.tr(fmt.Sprintf("本机连接端口为 TCP %s，自动发现使用 UDP 5353。", portOf(a.listen)))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+					})
+				})
+
+				if g.message != "" {
+					alertMessage(c, a.tr(g.message), "", infoIcon, t.Warning)
+				}
 			})
 		})
-		if g.message != "" {
-			ui.Text(c, a.tr(g.message)).TextColor(t.TextMuted)
-		}
-		if ui.PrimaryButton(c, a.tr("关闭指引")).Clicked() && g.win != nil {
-			g.win.Close()
-		}
+		ui.Box(c).Height(1).Shrink(0).AlignSelf(ui.Stretch).Background(t.Border.Alpha(0.8))
+		ui.Row(c).Padding(12, 24).AlignItems(ui.Center).Justify(ui.End).Background(t.Surface).Shrink(0).Children(func() {
+			if capsulePrimaryButton(c, nil, a.tr("关闭指引"), false).Clicked() && g.win != nil {
+				g.win.Close()
+			}
+		})
 	})
 }
 
 func (g *networkGuide) windowsSettings(c *ui.Context) {
 	a, t := g.app, c.Theme()
-	ui.Collapsible(c, a.tr("查看防火墙设置方法"), &g.showSettings, func() {
-		ui.Column(c).Gap(10).Padding(0, 10).Children(func() {
-			ui.Text(c, a.tr("1. 打开防火墙设置，选择「允许应用或功能通过 Windows Defender 防火墙」。"))
-			ui.Text(c, a.tr("2. 点击「更改设置」，找到 Snapover，勾选应用及「专用」网络。"))
-			ui.Text(c, a.tr("3. 如果列表中没有 Snapover，点击「允许其他应用」，选择正在使用的 Snapover.exe。"))
-			if path, err := os.Executable(); err == nil {
-				ui.Text(c, a.tr("当前程序："+path)).FontSize(12).TextColor(t.TextMuted).Selectable()
+	settingCardDisclosure(c, a.tr("查看防火墙设置方法"), &g.showSettings, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Text(c, a.tr("1. 打开防火墙设置，选择「允许应用或功能通过 Windows Defender 防火墙」。")).FontSize(13).LineHeight(1.5)
+			ui.Text(c, a.tr("2. 点击「更改设置」，找到 Snapover，勾选应用及「专用」网络。")).FontSize(13).LineHeight(1.5)
+			ui.Text(c, a.tr("3. 如果列表中没有 Snapover，点击「允许其他应用」，选择正在使用的 Snapover.exe。")).FontSize(13).LineHeight(1.5)
+			if g.exePath != "" {
+				ui.Text(c, a.tr("当前程序："+g.exePath)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			}
 			ui.Text(c, a.tr("更改设置可能需要管理员权限。设置后返回此窗口，会立即重新搜索。")).FontSize(12).TextColor(t.TextMuted)
-			if ui.Button(c, a.tr("打开防火墙设置")).Disabled(g.openingSettings).Clicked() {
-				g.openSettings(true)
+			ui.Row(c).Gap(8).Children(func() {
+				if capsulePillButton(c, a.tr("打开防火墙设置"), false, g.openingSettings).Clicked() {
+					g.openSettings(true)
+				}
+			})
+		})
+	})
+	ui.Column(c).Gap(10).Radius(12).Border(1, t.Border).Background(t.Surface).Padding(14, 16).Children(func() {
+		ui.Text(c, a.tr("如果当前网络是「公用」，请先确认它是否可信。信任的家庭或办公网络可以改为「专用」，让放行规则与当前网络类型匹配。")).FontSize(12).LineHeight(1.5).TextColor(t.TextMuted)
+		ui.Row(c).Children(func() {
+			if capsulePillButton(c, a.tr("打开网络设置"), false, g.openingSettings).Clicked() {
+				g.openSettings(false)
 			}
 		})
 	})
-	ui.Text(c, a.tr("如果当前网络是「公用」，请先确认它是否可信。信任的家庭或办公网络可以改为「专用」，让放行规则与当前网络类型匹配。")).FontSize(12).TextColor(t.TextMuted)
-	if ui.Button(c, a.tr("打开网络设置")).Disabled(g.openingSettings).Clicked() {
-		g.openSettings(false)
-	}
 }
 
 func (g *networkGuide) macSettings(c *ui.Context) {
 	a, t := g.app, c.Theme()
-	ui.Collapsible(c, a.tr("查看本地网络权限设置方法"), &g.showSettings, func() {
-		ui.Column(c).Gap(10).Padding(0, 10).Children(func() {
-			ui.Text(c, a.tr("1. 打开「系统设置 → 隐私与安全性 → 本地网络」。"))
-			ui.Text(c, a.tr("2. 找到 Snapover，开启它的本地网络访问。"))
-			ui.Text(c, a.tr("3. 返回这个指引窗口，会立即重新搜索；也可以点击「重新搜索」。"))
+	settingCardDisclosure(c, a.tr("查看本地网络权限设置方法"), &g.showSettings, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Text(c, a.tr("1. 打开「系统设置 → 隐私与安全性 → 本地网络」。")).FontSize(13).LineHeight(1.5)
+			ui.Text(c, a.tr("2. 找到 Snapover，开启它的本地网络访问。")).FontSize(13).LineHeight(1.5)
+			ui.Text(c, a.tr("3. 返回这个指引窗口，会立即重新搜索；也可以点击「重新搜索」。")).FontSize(13).LineHeight(1.5)
 			ui.Text(c, a.tr("如果列表中没有 Snapover，请先点击「重新搜索」，并留意系统的授权弹窗。")).FontSize(12).TextColor(t.TextMuted)
 			ui.Text(c, a.tr("若按钮只打开了「隐私与安全性」，请手动选择「本地网络」。")).FontSize(12).TextColor(t.TextMuted)
-			if ui.Button(c, a.tr("打开本地网络设置")).Disabled(g.openingSettings).Clicked() {
-				g.openSettings(true)
-			}
+			ui.Row(c).Gap(8).Children(func() {
+				if capsulePillButton(c, a.tr("打开本地网络设置"), false, g.openingSettings).Clicked() {
+					g.openSettings(true)
+				}
+			})
 		})
 	})
 }

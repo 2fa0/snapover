@@ -431,3 +431,16 @@ func TestPickerTextWindowsLoadAndDismiss(t *testing.T) {
 		}
 	})
 }
+
+func TestTextReaderPagesHandlesInvalidUTF8Run(t *testing.T) {
+	allCont := strings.Repeat("\x80", textReaderPageBytes+10)
+	pages := textReaderPages(allCont)
+	if len(pages) != 2 || len(pages[0]) != textReaderPageBytes || len(pages[1]) != 10 {
+		t.Fatalf("all continuation pages = %d (%d, %d), want 2 (%d, 10)", len(pages), len(pages[0]), len(pages[len(pages)-1]), textReaderPageBytes)
+	}
+	leadCont := "a" + strings.Repeat("\x80", textReaderPageBytes+10)
+	pages = textReaderPages(leadCont)
+	if strings.Join(pages, "") != leadCont || len(pages) != 2 {
+		t.Fatalf("lead continuation pages = %d, want 2 preserving content", len(pages))
+	}
+}

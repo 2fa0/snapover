@@ -124,7 +124,7 @@ func (a *app) handleFileRequest(paths []string, cold bool) {
 				return
 			}
 			link, online := a.engine.Link()
-			if !online || link.ID != expectedID || !slices.Equal(a.filePaths, selected) {
+			if a.standalone || !online || link.ID != expectedID || !slices.Equal(a.filePaths, selected) {
 				a.fileCommandHint = "连接或文件已改变，请确认后点击「发送」"
 				a.openFiles()
 				return

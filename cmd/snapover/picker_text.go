@@ -40,12 +40,12 @@ func pickTextPreview(c *ui.Context, state *editor.State, err error) {
 	editor.View(c.Key("text-preview"), state).Grow(1).FillWidth()
 }
 
-func (a *app) pickTextPreview(c *ui.Context, state *editor.State, err error) {
+func (a *app) pickTextPreview(c *ui.Context, state *editor.State, err error) ui.Element {
 	if err != nil || state == nil {
 		ui.Text(c, a.tr("文本预览加载失败，请重新悬停重试")).TextColor(c.Theme().TextMuted)
-		return
+		return ui.Element{}
 	}
-	editor.View(c.Key("text-preview"), state).Grow(1).FillWidth()
+	return editor.View(c.Key("text-preview"), state).Grow(1).FillWidth()
 }
 
 // rowNeedsPreview keeps hover previews for images and text the list cannot
@@ -76,19 +76,43 @@ func textRowTruncated(c *ui.Context, entry history.Entry, shown string, title ui
 }
 
 func (a *app) loadPickText(id string, parent *mygo.Window) {
-	if a.pickLoading || !a.previewParentActive(parent) || a.pickPreview.hover.id != id {
+	a.loadTextViewer(id, parent, true)
+}
+
+func (a *app) loadHistoryText(id string) {
+	a.loadTextViewer(id, a.win, false)
+}
+
+func (a *app) loadTextViewer(id string, parent *mygo.Window, fromPreview bool) {
+	if a.pickLoading || !a.previewParentActive(parent) {
+		return
+	}
+	if fromPreview && a.pickPreview.hover.id != id {
+		return
+	}
+	store := a.historyStore()
+	if store == nil {
 		return
 	}
 	a.pickLoading = true
 	request := a.pickPreview.request
-	if a.pickPreview.win != nil {
+	if fromPreview && a.pickPreview.win != nil {
 		a.pickPreview.win.Invalidate()
+	} else {
+		parent.Invalidate()
 	}
 	go func() {
-		item, err := a.hist.PasteItem(id)
+		item, err := store.PasteItem(id)
 		mygo.RunOnMain(func() {
 			a.finishPreviewLoad()
-			if !a.previewParentActive(parent) || a.pickPreview.request != request {
+			if !a.previewParentActive(parent) {
+				return
+			}
+			if fromPreview {
+				if a.pickPreview.request != request {
+					return
+				}
+			} else if selected, ok := a.selected(); !ok || selected.ID != id {
 				return
 			}
 			if err != nil {
@@ -177,8 +201,11 @@ func textReaderPages(text string) []string {
 	var pages []string
 	for len(text) > textReaderPageBytes {
 		end := textReaderPageBytes
-		for !utf8.RuneStart(text[end]) {
+		for end > 0 && !utf8.RuneStart(text[end]) {
 			end--
+		}
+		if end == 0 {
+			end = textReaderPageBytes
 		}
 		pages = append(pages, text[:end])
 		text = text[end:]

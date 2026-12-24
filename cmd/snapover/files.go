@@ -15,6 +15,7 @@ import (
 	"github.com/2fa0/snapover/internal/localsend"
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
+	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -54,33 +55,43 @@ func (a *app) filesPage(c *ui.Context) {
 	var lsPeer *localsend.Peer
 	if a.lsEnabled {
 		lsPeer = a.findLocalSendPeer(a.lsTargetFP)
-		if a.lsTargetFP == "" && !online && len(a.lsPeers) == 1 {
+		if a.lsTargetFP == "" && a.webTargetID == "" && !online && len(a.lsPeers) == 1 {
 			a.selectLocalSendTarget(a.lsPeers[0].Info.Fingerprint)
 			lsPeer = &a.lsPeers[0]
 		}
 	}
-	pairedTarget := online && a.lsTargetFP == "" && a.lsHistoryEntry == nil
+	var webPhones []webclip.Phone
+	var webPhone *webclip.Phone
+	if a.lsHistoryEntry == nil {
+		webPhones = a.webPhones()
+		webPhone = findWebPhone(webPhones, a.webTargetID)
+		if a.webTargetID == "" && a.lsTargetFP == "" && !online && lsPeer == nil && len(webPhones) == 1 {
+			a.selectWebTarget(webPhones[0].ID)
+			webPhone = &webPhones[0]
+		}
+	}
+	pairedTarget := online && a.lsTargetFP == "" && a.webTargetID == "" && a.lsHistoryEntry == nil
 	contentSelected := a.fileSelected() || a.lsHistoryEntry != nil
 
-	a.filesTargetCard(c, link, online, lsPeer, pairedTarget)
-	a.filesContentCard(c, link, online, lsPeer, pairedTarget, contentSelected)
+	a.filesTargetCard(c, link, online, lsPeer, webPhones, webPhone, pairedTarget)
+	a.filesContentCard(c, link, online, lsPeer, webPhone, pairedTarget, contentSelected)
 }
 
-func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, pairedTarget bool) {
+func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, webPhones []webclip.Phone, webPhone *webclip.Phone, pairedTarget bool) {
 	t := c.Theme()
 	ui.Column(c.Key("files-target-card")).AlignSelf(ui.Stretch).Radius(12).Border(1, t.Border).Background(t.Surface).Children(func() {
 		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, a.tr("发送到")).FontSize(16).FontWeight(600)
 			ui.Spacer(c)
 			if a.lsEnabled && !a.fileBusy {
-				if ui.Button(c, a.tr("刷新")).Label(a.tr("刷新附近 LocalSend 设备")).Clicked() {
+				if capsulePillButton(c, a.tr("刷新"), false, false).Label(a.tr("刷新附近 LocalSend 设备")).Clicked() {
 					if a.lsService != nil {
 						a.lsService.Refresh()
 					}
 				}
 			}
-			if !online && !a.fileBusy && !a.fileSent && lsPeer == nil && a.lsHistoryEntry == nil {
-				if ui.Button(c, a.tr("连接设备")).Clicked() {
+			if !online && !a.fileBusy && !a.fileSent && lsPeer == nil && webPhone == nil && a.lsHistoryEntry == nil {
+				if capsulePillButton(c, a.tr("连接设备"), false, false).Clicked() {
 					a.show(pageDevices)
 				}
 			}
@@ -99,13 +110,13 @@ func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, ls
 						AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 						ui.Icon(c, deviceIcon).FontSize(20).TextColor(ringColor)
 					})
-					ui.Text(c, a.tr("发送到 "+a.fileRecipient)).FontSize(14).FontWeight(600).MaxLines(2).Grow(1).MinWidth(0)
+					ui.Text(c, a.trf("发送到 %s", "Sending to %s", a.fileRecipient)).FontSize(14).FontWeight(600).MaxLines(2).Grow(1).MinWidth(0)
 					if a.fileSent {
 						statusLabel(c, a.tr("已发送"), t.Success, false)
 					}
 				})
-			case a.lsEnabled:
-				a.filesTargetPicker(c, link, online, lsPeer)
+			case a.lsEnabled || len(webPhones) > 0 || (online && a.lsHistoryEntry == nil && (a.lsTargetFP != "" || a.webTargetID != "")):
+				a.filesTargetPicker(c, link, online, lsPeer, webPhones, webPhone)
 			case pairedTarget:
 				ui.Row(c).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
 					airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), true)
@@ -181,7 +192,7 @@ func airDropEmptyTargets(c *ui.Context, text string) {
 	})
 }
 
-func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, pairedTarget, contentSelected bool) {
+func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, webPhone *webclip.Phone, pairedTarget, contentSelected bool) {
 	t := c.Theme()
 	message := a.fileMessage
 	switch {
@@ -190,6 +201,8 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 	case pairedTarget && !a.fileBusy && !a.fileSent && !link.FileTransfer:
 		message = "对方暂不支持接收文件，请更新对方的 Snapover"
 	case a.lsEnabled && a.lsTargetFP != "" && lsPeer == nil && !a.fileBusy && !a.fileSent:
+		message = "发送目标已离线，请重新选择"
+	case a.webTargetID != "" && webPhone == nil && !a.fileBusy && !a.fileSent:
 		message = "发送目标已离线，请重新选择"
 	}
 
@@ -219,7 +232,7 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 			ui.Column(c).AlignSelf(ui.Stretch).Padding(36, 24).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, sendFileIcon).FontSize(32).TextColor(t.TextMuted.Mix(t.Accent, over))
 				ui.Text(c, a.tr("把文件拖到这里")).FontSize(15).FontWeight(500).TextAlign(ui.Center)
-				if press(ui.Button(c, a.tr("选择文件…")).Label(a.tr("选择要发送的文件，可多选")).Disabled(a.fileBusy || a.fileChoosing)).Clicked() {
+				if capsulePillButton(c, a.tr("选择文件…"), false, a.fileBusy || a.fileChoosing).Label(a.tr("选择要发送的文件，可多选")).Clicked() {
 					a.chooseFile()
 				}
 			})
@@ -246,10 +259,10 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 			})
 			if !a.fileBusy {
 				ui.Row(c).Gap(8).Shrink(0).Children(func() {
-					if ui.Button(c, a.tr("更换…")).Disabled(a.fileChoosing).Clicked() {
+					if capsulePillButton(c, a.tr("更换…"), false, a.fileChoosing).Clicked() {
 						a.chooseFile()
 					}
-					if ui.Button(c, a.tr("清空")).Disabled(a.fileChoosing).Clicked() {
+					if capsulePillButton(c, a.tr("清空"), false, a.fileChoosing).Clicked() {
 						a.clearFileSelection()
 					}
 				})
@@ -308,9 +321,11 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 			return
 		}
 
+		canSendWeb := webPhone != nil && a.fileSelected() && a.lsHistoryEntry == nil
 		canSendLS := lsPeer != nil && lsPeer.Info.Fingerprint == a.lsTargetFP
-		canSendPaired := pairedTarget && a.fileSelected() && a.lsTargetFP == ""
-		if message != "" || a.fileSent || canSendLS || canSendPaired {
+		canSendPaired := pairedTarget && a.fileSelected() && a.lsTargetFP == "" && a.webTargetID == ""
+		canPickup := a.fileSelected() && !a.standalone && !a.privacyMode && a.webAccess != nil && a.root != nil
+		if message != "" || a.fileSent || canPickup || canSendWeb || canSendLS || canSendPaired {
 			cardDivider(c)
 			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
 				if message != "" {
@@ -322,18 +337,29 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 				} else {
 					ui.Spacer(c)
 				}
-				switch {
-				case a.fileSent:
-					if press(ui.PrimaryButton(c, a.tr("完成"))).Clicked() {
+				if a.fileSent {
+					if capsulePrimaryButton(c, nil, a.tr("完成"), false).Clicked() {
 						a.clearFileSelection()
 					}
-				case canSendLS:
-					if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(a.fileChoosing)).Clicked() {
-						a.sendSelectedToLocalSend(*lsPeer)
+				} else {
+					if canPickup {
+						if capsulePillButton(c, a.trf("扫码获取", "Scan QR"), false, a.fileChoosing).Clicked() {
+							a.openFilePickup(a.filePaths)
+						}
 					}
-				case canSendPaired:
-					if press(ui.PrimaryButton(c, a.tr("发送")).Disabled(!link.FileTransfer || a.fileChoosing)).Clicked() {
-						a.sendSelectedFile(false)
+					switch {
+					case canSendWeb:
+						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), a.fileChoosing).Clicked() {
+							a.sendSelectedToWebPhone(*webPhone)
+						}
+					case canSendLS:
+						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), a.fileChoosing).Clicked() {
+							a.sendSelectedToLocalSend(*lsPeer)
+						}
+					case canSendPaired:
+						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), !link.FileTransfer || a.fileChoosing).Clicked() {
+							a.sendSelectedFile(false)
+						}
 					}
 				}
 			})
@@ -635,6 +661,7 @@ func (a *app) saveFileLimit() {
 		return
 	}
 	a.engine.SetFileLimit(n << 20)
+	a.updateLocalSendConfig()
 	a.maxFileText = strconv.FormatInt(n, 10)
 	a.maxFileError = ""
 	a.status = fmt.Sprintf("文件复制同步上限已设为 %d MB，下一次复制同步生效", n)

@@ -36,17 +36,19 @@ const (
 )
 
 const (
-	settingsTabSync    = 0
-	settingsTabStorage = 1
-	settingsTabInterop = 2
-	settingsTabGeneral = 3
+	settingsTabGeneral = 0
+	settingsTabSync    = 1
+	settingsTabStorage = 2
+	settingsTabInterop = 3
 )
 
 type app struct {
-	engine *clipsync.Engine
-	hist   *history.Store
-	board  clip.Board
-	root   context.Context
+	engine            *clipsync.Engine
+	histMu            sync.RWMutex
+	hist              *history.Store
+	historyRecovering bool
+	board             clip.Board
+	root              context.Context
 
 	id          *identity.Identity
 	deviceID    string
@@ -174,7 +176,13 @@ type app struct {
 	devices           []clipsync.Device
 	entries           []history.Entry
 	histSel           int
+	histListRawSel    int
+	histLastSel       int
+	histRows          []historyListRow
 	histList          ui.ListState
+	inspector         inspectorPreview
+	copiedKey         string
+	copiedAt          time.Time
 	logo              *ui.Bitmap
 	thumbs            *simplelru.LRU[string, *ui.Bitmap]
 	thumbBytes        int
@@ -292,6 +300,7 @@ type app struct {
 	webWin       *mygo.Window
 	webAddress   string
 	webQR        *ui.Bitmap
+	webTargetID  string
 }
 
 func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id *identity.Identity, listen string, addrs []string, peer string) *app {
@@ -358,6 +367,8 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		startupPeerExplicit: explicitPeer,
 		status:              "未连接",
 		histSel:             -1,
+		histListRawSel:      -1,
+		histLastSel:         -1,
 		pickSel:             -1,
 
 		entries:     hist.List(),
@@ -396,20 +407,37 @@ func newApp(engine *clipsync.Engine, hist *history.Store, cfg *settings.File, id
 		}
 	}
 	a.histList.Key = func(i int) any {
-		shown := a.shown()
-		if i < 0 || i >= len(shown) {
+		if i < 0 || i >= len(a.histRows) {
 			return i
 		}
-		return shown[i].ID
+		row := a.histRows[i]
+		if row.entryIdx < 0 {
+			return "hdr:" + row.header
+		}
+		shown := a.shown()
+		if row.entryIdx >= len(shown) {
+			return i
+		}
+		return shown[row.entryIdx].ID
 	}
 	a.histList.Label = func(i int) string {
-		shown := a.shown()
-		if i < 0 || i >= len(shown) {
+		if i < 0 || i >= len(a.histRows) {
 			return ""
 		}
-		return a.entryTitle(shown[i])
+		row := a.histRows[i]
+		if row.entryIdx < 0 {
+			return a.tr(row.header)
+		}
+		shown := a.shown()
+		if row.entryIdx >= len(shown) {
+			return ""
+		}
+		return a.entryTitle(shown[row.entryIdx])
 	}
-	a.histList.Selected = &a.histSel
+	a.histList.Header = func(i int) bool {
+		return i >= 0 && i < len(a.histRows) && a.histRows[i].entryIdx < 0
+	}
+	a.histList.Selected = &a.histListRawSel
 	a.pickList.Key = func(i int) any {
 		shown := a.filtered(a.pickQuery)
 		if i < 0 || i >= len(shown) {
@@ -535,7 +563,8 @@ func (a *app) openMainWindow() {
 		a.historySearch.reset()
 		a.shownSource, a.shownEntries = nil, nil
 		// ListState holds its window host, including the closed UI's resources.
-		a.histList = ui.ListState{Key: a.histList.Key, Label: a.histList.Label, Selected: &a.histSel}
+		a.histList = ui.ListState{Key: a.histList.Key, Label: a.histList.Label, Header: a.histList.Header, Selected: &a.histListRawSel}
+		a.clearInspectorPreview()
 		a.confirm, a.confirmClear = false, false
 		if !a.editNotePicker {
 			a.cancelEditNote()
@@ -583,6 +612,11 @@ func (a *app) setPage(page string) {
 		a.lsSendPIN = ""
 	}
 	a.page = page
+	if page == pageHistory && a.histSel < 0 {
+		if len(a.shown()) > 0 {
+			a.histSel = 0
+		}
+	}
 }
 
 func (a *app) onNotice(n clipsync.Notice) error {
@@ -597,14 +631,15 @@ func (a *app) onNotice(n clipsync.Notice) error {
 		}
 		var entry history.Entry
 		var err error
+		store := a.historyStore()
 		if n.Item.Kind == clip.KindFiles {
 			ctx := a.root
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			entry, err = a.hist.AddFiles(ctx, dir, peer, n.Item)
+			entry, err = store.AddFiles(ctx, dir, peer, n.Item)
 		} else {
-			entry, err = a.hist.Add(dir, peer, n.Item)
+			entry, err = store.Add(dir, peer, n.Item)
 		}
 		if errors.Is(err, context.Canceled) {
 			// A cancelled remote save must never produce a history-only acknowledgement.
@@ -796,70 +831,61 @@ func (a *app) view(c *ui.Context) {
 	if bar.Height > 0 {
 		sideTop = 0
 	}
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(t.Background).Children(func() {
-		ui.Column(c).Width(184).FillHeight().Padding(sideTop, 8, 12, 8).Gap(12).Background(t.Surface).Children(func() {
+	root := ui.Row(c).Fill().AlignItems(ui.Stretch).Background(t.Background)
+	globalDrop := !a.standalone && !a.fileBusy && !a.fileChoosing && a.page != pageFiles
+	dragOver := false
+	if globalDrop {
+		dragOver = root.FileDragOver()
+		if paths := root.DroppedFiles(); len(paths) > 0 {
+			a.confirm = false
+			a.setPage(pageFiles)
+			a.selectFile(paths)
+			if a.win != nil {
+				a.win.Invalidate()
+			}
+		}
+	}
+	root.Children(func() {
+		ui.Column(c).Width(192).FillHeight().Padding(sideTop, 10, 12, 10).Gap(10).Background(t.Surface).Children(func() {
 			if bar.Height > 0 {
 				ui.Box(c).Height(bar.Height).Shrink(0).DragWindow()
 			}
-			ui.Column(c).Padding(8, 12, 14, 12).Children(func() {
+			ui.Column(c).Padding(6, 10, 8, 10).Children(func() {
 				ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
 					if logo := a.sidebarLogo(); logo != nil {
 						ui.Image(c, logo).Size(sidebarLogoSize, sidebarLogoSize).Fit(ui.Contain)
 					}
-					ui.Text(c, "Snapover").FontSize(18).Bold()
+					ui.Text(c, "Snapover").FontSize(17).FontWeight(600)
 				})
 			})
 			page := a.page
 			if ui.Sidebar(c, &page, func() {
-				sidebarNavItem(c, pageSettings, settingsIcon, a.tr("设置"))
+				sidebarNavItem(c, pageHistory, historyIcon, a.tr("复制历史"), page == pageHistory)
 				if !a.standalone {
-					sidebarNavItem(c, pageDevices, deviceIcon, a.tr("连接设备"))
+					item := sidebarNavItem(c, pageDevices, deviceIcon, a.tr("连接设备"), page == pageDevices)
+					if color, pending, tip, show := a.deviceNavIndicator(t); show {
+						item.Tooltip(tip).Children(func() {
+							sidebarStatusDot(c, color, pending)
+						})
+					}
+					sidebarNavItem(c, pageFiles, sendFileIcon, a.tr("发送文件"), page == pageFiles)
 				}
-				sidebarNavItem(c, pageHistory, historyIcon, a.tr("复制历史"))
-				if !a.standalone {
-					sidebarNavItem(c, pageFiles, sendFileIcon, a.tr("发送文件"))
-				}
-			}).Grow(1).Changed() {
+			}).Padding(0, 0).Grow(1).Changed() {
 				a.confirm = false
 				a.setPage(page)
 				if page == pageFiles && a.lsEnabled && a.lsService != nil {
 					a.lsService.Refresh()
 				}
 			}
-			ui.Column(c).Padding(12).Gap(8).Shrink(0).Children(func() {
-				link, up := a.engine.Link()
-				label := "未连接设备"
-				switch {
-				case a.privacyMode:
-					label = "隐私模式"
-				case a.standalone:
-					label = "单机模式"
-				case a.paused:
-					label = "同步已暂停"
-				case up:
-					label = "已连接 · " + link.Route.Label()
-				case a.dialCancel != nil:
-					label = "正在连接"
+			ui.Column(c).Gap(6).Shrink(0).AlignSelf(ui.Stretch).Children(func() {
+				a.sidebarTransientStatus(c, t)
+				if sidebarFooterItem(c, pageSettings, settingsIcon, a.tr("设置"), a.page == pageSettings) {
+					a.confirm = false
+					a.setPage(pageSettings)
 				}
-				ui.Text(c, a.tr(label)).FontSize(12).Bold().SingleLine().ContentTransition(ui.ContentTransition{})
-				if up {
-					name := a.displayName(link.Name, link.ID)
-					ui.Text(c, name).FontSize(12).MaxLines(3).Tooltip(name).ContentTransition(ui.ContentTransition{})
-				}
-				failure := ""
-				if a.status == a.statusError {
-					failure = a.statusError
-				}
-				if failure == "" && !a.paused && !a.privacyMode && !a.standalone {
-					failure = a.syncFailure
-				}
-				if failure != "" {
-					failure = a.tr(failure)
-					ui.Text(c, failure).FontSize(11).TextColor(t.Danger).MaxLines(3).Tooltip(failure).ContentTransition(ui.ContentTransition{})
-				}
-				a.sidebarTransfer(c, t)
 			})
 		})
+		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(t.Border)
 		ui.Column(c.Key("page-host")).Grow(1).FillHeight().Children(func() {
 			// The drag strip is the page's own first row, not a sibling of it:
 			// the page keeps filling the host, and the strip takes its room
@@ -880,7 +906,7 @@ func (a *app) view(c *ui.Context) {
 						}
 						pageScroll(c.Key(key), func() { a.devicesPage(c, pending, waiting) })
 					case pageHistory:
-						ui.Column(c).Grow(1).FillWidth().Padding(20, 28, 28, 28).Gap(20).Children(func() { a.historyPage(c) })
+						ui.Column(c).Grow(1).FillWidth().Padding(16, 24, 22, 24).Gap(14).Children(func() { a.historyPage(c) })
 					case pageFiles:
 						pageScroll(c.Key("files-scroll"), func() { a.filesPage(c) })
 					default:
@@ -890,8 +916,27 @@ func (a *app) view(c *ui.Context) {
 			})
 		})
 	})
-	if a.page != pageHistory && a.pickPreview.parent == a.win {
-		a.closePickPreview()
+	if dragOver {
+		ui.Overlay(c, func() {
+			ui.Column(c).Fill().Padding(16).IgnoreInput(true).Children(func() {
+				ui.Column(c).Fill().Radius(14).Background(t.Accent.Alpha(0.08)).
+					Border(2, t.Accent.Alpha(0.65)).Center().Gap(10).Children(func() {
+					ui.Icon(c, sendFileIcon).FontSize(34).TextColor(t.Accent)
+					ui.Row(c).Padding(6, 16).Radius(999).Background(t.Surface).
+						Border(1, t.Accent.Alpha(0.35)).Shadow(0, 2, 12, -2, capsuleShadow(t)).Children(func() {
+						ui.Text(c, a.tr("松开以发送文件")).FontSize(14).FontWeight(600).TextColor(t.Text)
+					})
+				})
+			})
+		})
+	}
+	if a.page != pageHistory {
+		if a.pickPreview.parent == a.win {
+			a.closePickPreview()
+		}
+		if a.inspector.id != "" {
+			a.clearInspectorPreview()
+		}
 	}
 	if a.page != pageHistory && !a.editNotePicker {
 		a.cancelEditNote()
@@ -901,32 +946,19 @@ func (a *app) view(c *ui.Context) {
 func (a *app) settingsPage(c *ui.Context) {
 	t := c.Theme()
 	if a.standalone && a.settingsTab == settingsTabInterop {
-		a.settingsTab = settingsTabSync
+		a.settingsTab = settingsTabGeneral
 	}
 	ui.Row(c).Children(func() {
-		if a.standalone {
-			selected := 0
-			switch a.settingsTab {
-			case settingsTabStorage:
-				selected = 1
-			case settingsTabGeneral:
-				selected = 2
-			}
-			if ui.Segmented(c, &selected, a.trf("同步", "Sync"), a.tr("存储与文件"), a.tr("通用")).Label(a.tr("设置分类")).Changed() {
-				switch selected {
-				case 1:
-					a.settingsTab = settingsTabStorage
-				case 2:
-					a.settingsTab = settingsTabGeneral
-				default:
-					a.settingsTab = settingsTabSync
-				}
-				a.cancelShortcutRecording()
-			}
-		} else {
-			if ui.Segmented(c, &a.settingsTab, a.trf("同步", "Sync"), a.tr("存储与文件"), a.tr("手机与互通"), a.tr("通用")).Label(a.tr("设置分类")).Changed() {
-				a.cancelShortcutRecording()
-			}
+		tabs := []capsuleTab{
+			{icon: settingsIcon, label: a.tr("通用")},
+			{icon: tabSyncIcon, label: a.trf("同步", "Sync")},
+			{icon: tabStorageIcon, label: a.tr("存储与文件")},
+		}
+		if !a.standalone {
+			tabs = append(tabs, capsuleTab{icon: tabPhoneIcon, label: a.tr("手机与互通")})
+		}
+		if capsuleTabs(c, &a.settingsTab, a.tr("设置分类"), tabs).Changed() {
+			a.cancelShortcutRecording()
 		}
 	})
 	switch a.settingsTab {
@@ -960,19 +992,22 @@ func (a *app) settingsPage(c *ui.Context) {
 		settingsGroup(c, a.tr("本机与诊断"), func() {
 			settingDisclosure(c, a.tr("设备信息"), &a.showIdentity, func() {
 				ui.Column(c).Gap(10).Children(func() {
-					kv(c, a.tr("名称"), a.name)
-					kv(c, a.tr("设备 ID"), a.deviceID)
+					a.kvCopy(c, a.tr("名称"), a.name)
+					a.kvCopy(c, a.tr("设备 ID"), a.deviceID)
 					ui.Text(c, a.tr("证书指纹")).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, a.fingerprint).Selectable().FontSize(12).FontFeatures("tnum")
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.fingerprint).Selectable().FontSize(12).FontFeatures("tnum").Grow(1).MinWidth(0)
+						a.copyValueButton(c, "fp-local", a.fingerprint, a.tr("复制"))
+					})
 					if len(a.addrs) == 0 {
 						kv(c, a.tr("地址"), a.tr("没有可用的局域网 IPv4"))
 					}
 					for _, addr := range a.addrs {
-						kv(c, a.tr("地址"), addr)
+						a.kvCopy(c, a.tr("地址"), addr)
 					}
 					for _, addr := range lan.IPv4() {
 						if lan.TailscaleInterface(addr) {
-							kv(c, "Tailscale IPv4", addr.IP.String())
+							a.kvCopy(c, "Tailscale IPv4", addr.IP.String())
 						}
 					}
 				})
@@ -1097,22 +1132,32 @@ func (a *app) historyPage(c *ui.Context) {
 		if a.confirmClear {
 			label = a.tr("确认清空")
 		}
-		if press(ui.Button(c, label).Disabled(len(a.entries) == 0)).Clicked() {
+		if capsulePillButton(c, label, a.confirmClear, len(a.entries) == 0).Clicked() {
 			a.clearHistory()
 		}
-		if a.confirmClear && ui.Button(c, a.tr("取消")).Clicked() {
+		if a.confirmClear && capsulePillButton(c, a.tr("取消"), false, false).Clicked() {
 			a.confirmClear = false
 		}
 	})
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		if ui.Segmented(c, &a.historyKind, a.tr("全部"), a.tr("置顶"), a.tr("文本"), a.tr("图片"), a.tr("文件")).Label(a.tr("历史类型")).Changed() {
+		tabs := []capsuleTab{
+			{icon: tabAllIcon, label: a.tr("全部")},
+			{icon: pinIcon, label: a.tr("置顶")},
+			{icon: textIcon, label: a.tr("文本")},
+			{icon: tabImageIcon, label: a.tr("图片")},
+			{icon: tabFileIcon, label: a.tr("文件")},
+		}
+		if capsuleTabs(c, &a.historyKind, a.tr("历史类型"), tabs).Changed() {
 			a.closePickPreview()
 			a.histSel = -1
+			if len(a.shown()) > 0 {
+				a.histSel = 0
+			}
 			a.histList.ScrollTo(0, ui.Start)
 		}
 		ui.Spacer(c)
 		ui.Text(c, a.trf("%d 条记录", "%d items", len(a.shown()))).FontSize(12).TextColor(t.TextMuted).
-			ContentTransition(ui.ContentTransition{Numeric: true})
+			FontFeatures("tnum").ContentTransition(ui.ContentTransition{Numeric: true})
 	})
 	a.sourceSuggestionChips(c, a.query, func(name string) {
 		a.query = name
@@ -1128,107 +1173,145 @@ func (a *app) historyPage(c *ui.Context) {
 	if a.historySearch.pending != nil {
 		c.After(50 * time.Millisecond)
 	}
-	ui.Column(c).Grow(1).Radius(10).Border(1, t.Border).Clip().Children(func() {
-		switch {
-		case len(a.entries) == 0:
-			emptyState(c, historyIcon, a.tr("还没有复制历史"), "", nil)
-		case len(shown) == 0:
-			message := ""
-			if a.query != "" {
-				message = a.historySearch.emptyMessage()
-				if message == "没有匹配的记录。" {
-					message = ""
+	winW, _ := c.Size()
+	innerW := winW - 193 - 48
+	dual := innerW >= historyDualMinWidth
+	if dual && a.pickPreview.parent == a.win {
+		a.closePickPreview()
+	}
+	rows := buildHistoryRows(shown, a.historyKind != 1, c.Now())
+	a.histRows = rows
+	a.syncHistoryListSelection(rows)
+	listCard := func() {
+		ui.Column(c.Key("history-list-card")).Grow(1).MinWidth(0).FillHeight().Radius(12).Border(1, t.Border).Background(t.Surface).Clip().Children(func() {
+			switch {
+			case len(a.entries) == 0:
+				emptyState(c, historyIcon, a.tr("还没有复制历史"), "", nil)
+			case len(shown) == 0:
+				message := ""
+				if a.query != "" {
+					message = a.historySearch.emptyMessage()
+					if message == "没有匹配的记录。" {
+						message = ""
+					}
 				}
-			}
-			emptyState(c, searchIcon, a.tr("没有匹配的记录"), a.tr(message), func() {
-				if a.query != "" && ui.Button(c, a.tr("清空搜索")).Label(a.tr("清空搜索并查看全部记录")).Clicked() {
-					a.query = ""
-					a.closePickPreview()
-					a.histSel = -1
-					a.histList.ScrollTo(0, ui.Start)
-					searchField.Focus()
-					c.Invalidate()
-				}
-			})
-		default:
-			// Selected rows use accent text even when the search field has focus.
-			a.histList.KeepAccent = true
-			if ui.List(c, &a.histList, len(shown), func(i int) {
-				entry := shown[i]
-				sel := i == a.histSel
-				row := ui.Row(c).Padding(12, 10).Gap(12).AlignItems(ui.Center)
-				row.ContextMenu(func(m *ui.Menu) {
-					a.histSel = i
-					a.historyEntryMenu(m, entry)
+				emptyState(c, searchIcon, a.tr("没有匹配的记录"), a.tr(message), func() {
+					if a.query != "" && ui.Button(c, a.tr("清空搜索")).Label(a.tr("清空搜索并查看全部记录")).Clicked() {
+						a.query = ""
+						a.closePickPreview()
+						a.histSel = -1
+						a.histList.ScrollTo(0, ui.Start)
+						searchField.Focus()
+						c.Invalidate()
+					}
 				})
-				var title ui.Element
-				titleText := a.entryTitle(entry)
-				row.Children(func() {
-					a.historyThumb(c, entry, t, sel, 40)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-						title = a.historyMatchTitle(c, entry, sel)
-						a.historyMatchDetail(c, entry, rowMetaColor(t, sel), 12, sel)
-						ui.Row(c).Gap(6).Children(func() {
-							if entry.Pinned {
-								ui.Icon(c, pinIcon).FontSize(12).TextColor(rowMetaColor(t, sel)).Shrink(0)
+			default:
+				styleHistoryList(&a.histList, t)
+				submitted := ui.List(c, &a.histList, len(rows), func(i int) {
+					r := rows[i]
+					if r.entryIdx < 0 {
+						ui.Row(c.Key("hdr:"+r.header)).Padding(8, 12, 4, 12).Background(t.Surface).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, a.tr(r.header)).FontSize(11).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+						})
+						return
+					}
+					entryIdx := r.entryIdx
+					entry := shown[entryIdx]
+					sel := entryIdx == a.histSel
+					row := ui.Row(c).Padding(9, 10).Gap(10).AlignItems(ui.Center)
+					row.ContextMenu(func(m *ui.Menu) {
+						a.histSel = entryIdx
+						a.histLastSel = entryIdx
+						a.histListRawSel = i
+						a.historyEntryMenu(m, entry)
+					})
+					var title ui.Element
+					titleText := a.entryTitle(entry)
+					row.Children(func() {
+						a.historyThumb(c, entry, t, sel, 38)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+							title = a.historyMatchTitle(c, entry, sel)
+							a.historyMatchDetail(c, entry, rowMetaColor(t, sel), 12, sel)
+							ui.Row(c).Gap(6).Children(func() {
+								if entry.Pinned {
+									ui.Icon(c, pinIcon).FontSize(11).TextColor(rowMetaColor(t, sel)).Shrink(0)
+								}
+								if entry.Pinned && entry.PinKey > 0 && entry.PinKey <= 9 {
+									hotkeyCaps(c, pinShortcutLabel(entry.PinKey)).
+										Tooltip(a.tr("在快速历史内直接粘贴此条记录"))
+								}
+								a.historySource(c, entry, rowMetaColor(t, sel), 11)
+							})
+						})
+						hovered := row.Hovered()
+						ui.Column(c).MinWidth(58).Gap(3).AlignItems(ui.End).Justify(ui.Center).Shrink(0).Children(func() {
+							if hovered {
+								ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+									quickBtn := func(key string, icon *ui.SVG, tip string, disabled bool) bool {
+										b := ui.ButtonBase(c.Key(key)).Label(tip).Tooltip(tip).
+											Size(26, 26).Radius(999).Center().Disabled(disabled).TextColor(t.TextMuted)
+										if !disabled {
+											b.Cursor(ui.CursorPointer)
+											if b.Pressed() {
+												b.Background(t.SurfacePressed).TextColor(t.Text)
+											} else if b.Hovered() {
+												b.Background(t.Surface).TextColor(t.Text)
+											}
+										}
+										b.Children(func() { ui.Icon(c, icon).FontSize(13) })
+										return b.Clicked()
+									}
+									copyBusy := a.historyPaste != nil || a.pasteWorker != nil || a.historyCleanupPending != nil
+									if quickBtn("qh-copy-"+entry.ID, tabCopyIcon, a.tr("复制"), copyBusy) {
+										a.histSel = entryIdx
+										a.histLastSel = entryIdx
+										a.histListRawSel = i
+										a.startHistoryPaste(entry.ID, nil)
+									}
+									pinTip := a.tr("置顶")
+									if entry.Pinned {
+										pinTip = a.tr("取消置顶")
+									}
+									if quickBtn("qh-pin-"+entry.ID, pinIcon, pinTip, a.historyCleanupPending != nil) {
+										a.startHistoryMutation(func() error { return a.setPinned(entry.ID, !entry.Pinned) }, "已更新置顶", false)
+									}
+								})
+								return
 							}
-							if entry.Pinned && entry.PinKey > 0 && entry.PinKey <= 9 {
-								hotkeyCaps(c, pinShortcutLabel(entry.PinKey)).
-									Tooltip(a.tr("在快速历史内直接粘贴此条记录"))
+							ui.Text(c, a.tr(relTime(entry.At))).FontSize(11).TextColor(rowMetaColor(t, sel)).FontFeatures("tnum").SingleLine()
+							size := formatSize(entry.Size)
+							if entry.Kind == string(clip.KindFiles) && (entry.Folder || entry.FileCount > 1) {
+								size = fmt.Sprintf(a.tr("%d 项"), entry.FileCount)
 							}
-							a.historySource(c, entry, rowMetaColor(t, sel), 12)
+							ui.Text(c, size).FontSize(11).TextColor(rowMetaColor(t, sel)).FontFeatures("tnum").SingleLine()
 						})
 					})
-					ui.Column(c).Gap(5).AlignItems(ui.End).Shrink(0).Children(func() {
-						ui.Text(c, a.tr(relTime(entry.At))).FontSize(11).TextColor(rowMetaColor(t, sel)).SingleLine()
-						size := formatSize(entry.Size)
-						if entry.Kind == string(clip.KindFiles) && (entry.Folder || entry.FileCount > 1) {
-							size = fmt.Sprintf(a.tr("%d 项"), entry.FileCount)
-						}
-						ui.Text(c, size).FontSize(11).TextColor(rowMetaColor(t, sel)).SingleLine()
-					})
-				})
-				if row.Hovered() && rowNeedsPreview(c, entry, titleText, title) {
-					hoverID, hoverBounds = entry.ID, row.Bounds()
-				}
-			}).Grow(1).Submitted() {
-				a.pasteHistory()
-			}
-		}
-	})
-	a.noteEditorRow(c, false)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if press(ui.PrimaryButton(c, a.tr("复制")).Disabled(a.histSel < 0 || a.historyPaste != nil || a.pasteWorker != nil || a.historyCleanupPending != nil)).Clicked() {
-			a.pasteHistory()
-		}
-		ui.Toolbar(c, func() {
-			selectedEntry, hasSelected := a.selected()
-			label := "置顶"
-			if hasSelected && selectedEntry.Pinned {
-				label = "取消置顶"
-			}
-			if press(ui.Button(c, a.tr(label)).Label(a.tr(label + "当前记录")).Disabled(!hasSelected || a.historyCleanupPending != nil)).Clicked() {
-				a.pinSelected()
-			}
-			if hasSelected && selectedEntry.Pinned {
-				noteLabel := "设置备注"
-				if selectedEntry.Note != "" {
-					noteLabel = "修改备注"
-				}
-				if press(ui.Button(c, a.tr(noteLabel)).Label(a.tr("设置当前记录备注")).Disabled(a.historyCleanupPending != nil)).Clicked() {
-					a.beginEditNote(selectedEntry, false)
+					if !dual && row.Hovered() && rowNeedsPreview(c, entry, titleText, title) {
+						hoverID, hoverBounds = entry.ID, row.Bounds()
+					}
+				}).Grow(1).Gap(2).Padding(4, 10, 4, 4).Submitted()
+				a.applyHistoryRawSelection(rows)
+				if submitted {
+					a.pasteHistory()
 				}
 			}
-			if press(ui.Button(c, a.tr("删除")).Disabled(!hasSelected || a.historyCleanupPending != nil)).Clicked() {
-				a.deleteSelected()
-			}
-		}).Label(a.tr("记录操作"))
-		ui.Spacer(c)
-		if a.flash != "" {
-			ui.Text(c, a.tr(a.flash)).FontSize(12).TextColor(t.TextMuted).SingleLine()
-		}
-	})
-	a.updatePickPreview(c, a.win, hoverID, hoverBounds)
+		})
+	}
+	var inspectorTextFocused bool
+	if dual {
+		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
+			listCard()
+			inspectorTextFocused = a.historyInspectorPane(c, t, a.historyInspectorWidth(innerW))
+		})
+		a.noteEditorRow(c, false)
+	} else {
+		listCard()
+		a.noteEditorRow(c, false)
+		selectedEntry, hasSelected := a.selected()
+		a.historyActionButtons(c, t, selectedEntry, hasSelected, false)
+		a.updatePickPreview(c, a.win, hoverID, hoverBounds)
+	}
+	a.historyShortcuts(c, searchField, inspectorTextFocused)
 }
 
 func (a *app) forget(id string) {
@@ -1268,7 +1351,7 @@ func (a *app) stopDial() {
 }
 
 func (a *app) shown() []history.Entry {
-	entries := a.historySearch.filter(a.root, a.hist, a.entries, a.query)
+	entries := a.historySearch.filter(a.root, a.historyStore(), a.entries, a.query)
 	if a.historyKind == 0 {
 		return entries
 	}
@@ -1304,7 +1387,7 @@ func historyKindMatches(kind int, entry history.Entry) bool {
 }
 
 func (a *app) filtered(query string) []history.Entry {
-	return a.pickerSearch.filter(a.root, a.hist, a.entries, query)
+	return a.pickerSearch.filter(a.root, a.historyStore(), a.entries, query)
 }
 
 func matchesEntry(entry history.Entry, q string) bool { return history.Matches(entry, q) }
@@ -1312,7 +1395,11 @@ func matchesEntry(entry history.Entry, q string) bool { return history.Matches(e
 func (a *app) refreshEntries() {
 	a.historyUsageValid = false
 	a.historyUsageVersion++
-	a.entries = a.hist.List()
+	if store := a.historyStore(); store != nil {
+		a.entries = store.List()
+	} else {
+		a.entries = nil
+	}
 	// The search field suggests these while a query is typed, so they are
 	// rebuilt with the entries instead of scanned on every keystroke.
 	a.sourceApps = recentSourceApps(a.entries)
@@ -1326,6 +1413,18 @@ func (a *app) refreshEntries() {
 		}
 		if !found {
 			a.closePickPreview()
+		}
+	}
+	if a.inspector.id != "" {
+		found := false
+		for _, entry := range a.entries {
+			if entry.ID == a.inspector.id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			a.clearInspectorPreview()
 		}
 	}
 	a.shownSource, a.shownEntries = nil, nil
@@ -1425,7 +1524,7 @@ func (a *app) deleteSelected() {
 	if !ok {
 		return
 	}
-	a.startHistoryMutation(func() error { return a.hist.Delete(entry.ID) }, "已删除", false)
+	a.startHistoryMutation(func() error { return a.historyStore().Delete(entry.ID) }, "已删除", false)
 }
 
 func (a *app) clearHistory() {
@@ -1449,6 +1548,100 @@ func (a *app) toast(msg string) {
 	a.notify(toastSuccess, msg)
 }
 
+func (a *app) historyShortcuts(c *ui.Context, searchField ui.Element, inspectorTextFocused bool) {
+	if a.editNoteID != "" || a.shortcutRecording != nil {
+		return
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyF) && searchField.Valid() {
+		searchField.Focus()
+		return
+	}
+	entry, ok := a.selected()
+	if !ok {
+		return
+	}
+	textFocused := (searchField.Valid() && searchField.Focused()) || inspectorTextFocused
+	switch {
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyP):
+		if a.historyCleanupPending == nil {
+			a.pinSelected()
+		}
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBackspace):
+		if a.historyCleanupPending == nil {
+			a.deleteSelected()
+		}
+	case !textFocused && c.Shortcut(ui.Cmd, ui.KeyC):
+		if a.historyPaste == nil && a.pasteWorker == nil && a.historyCleanupPending == nil {
+			a.pasteHistory()
+		}
+	case !textFocused && c.Shortcut(0, ui.KeySpace):
+		switch entry.Kind {
+		case string(clip.KindImage):
+			a.openImageViewer(entry)
+		case string(clip.KindText):
+			if a.win != nil {
+				a.loadHistoryText(entry.ID)
+			}
+		case string(clip.KindFiles):
+			a.revealHistoryFile(entry)
+		}
+	}
+}
+
+func (a *app) copyUtilityText(key, value string) {
+	if a.board == nil || value == "" {
+		return
+	}
+	item, err := clip.FromText(value)
+	if err != nil {
+		return
+	}
+	if err := a.board.Write(item); err != nil {
+		a.notify(toastFailure, "写回剪贴板失败")
+		return
+	}
+	a.copiedKey = key
+	a.copiedAt = time.Now()
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *app) copyValueButton(c *ui.Context, key, value, tip string) {
+	if value == "" {
+		return
+	}
+	t := c.Theme()
+	copied := a.copiedKey == key && time.Since(a.copiedAt) < 1500*time.Millisecond
+	if copied {
+		c.After(1500*time.Millisecond - time.Since(a.copiedAt))
+	}
+	icon := tabCopyIcon
+	fg := t.TextMuted
+	if copied {
+		icon = toastSuccessIcon
+		fg = t.Success
+	}
+	b := ui.ButtonBase(c.Key("copy-"+key)).Label(tip).Tooltip(tip).
+		Size(22, 22).Radius(999).Center().Shrink(0).Cursor(ui.CursorPointer).TextColor(fg)
+	if b.Hovered() && !copied {
+		b.Background(t.SurfaceHover).TextColor(t.Text)
+	}
+	if b.Clicked() {
+		a.copyUtilityText(key, value)
+	}
+	b.Children(func() { ui.Icon(c, icon).FontSize(13) })
+}
+
+func (a *app) kvCopy(c *ui.Context, k, v string) {
+	t := c.Theme()
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, k).MinWidth(76).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, v).Selectable().SingleLine().Grow(1).MinWidth(0)
+		a.copyValueButton(c, k+":"+v, v, a.tr("复制"))
+	})
+}
+
 func kv(c *ui.Context, k, v string) {
 	t := c.Theme()
 	ui.Row(c).Gap(12).Children(func() {
@@ -1459,22 +1652,79 @@ func kv(c *ui.Context, k, v string) {
 
 func entryTitle(e history.Entry) string { return history.Title(e) }
 
-// rowMetaColor is the color of a history row's secondary line. A chosen row
-// sits on the accent fill, where the usual muted gray disappears, so there it
-// borrows the accent's text color instead.
+// rowMetaColor is the color of a history row's secondary line. Selected rows
+// sit on a soft tinted fill rather than solid accent, so metadata stays dark
+// enough to stay readable against the highlight.
 func rowMetaColor(t *ui.Theme, selected bool) ui.Color {
 	if selected {
-		return t.AccentText.Alpha(0.85)
+		return t.Text.Mix(t.TextMuted, 0.55)
 	}
 	return t.TextMuted
 }
 
-// rowThumbPlaceholder fills the thumb box while an image still loads.
+// rowThumbPlaceholder fills the icon tile and loading square behind a row.
 func rowThumbPlaceholder(t *ui.Theme, selected bool) ui.Color {
 	if selected {
-		return t.AccentText.Alpha(0.25)
+		return t.Surface
 	}
-	return t.Surface
+	return t.Background
+}
+
+func (a *app) deviceNavIndicator(t *ui.Theme) (color ui.Color, pending bool, tip string, show bool) {
+	link, up := a.engine.Link()
+	switch {
+	case a.privacyMode:
+		return t.Warning, false, a.tr("隐私模式"), true
+	case a.paused:
+		return t.Warning, false, a.tr("同步已暂停"), true
+	case up:
+		name := a.displayName(link.Name, link.ID)
+		return t.Success, false, a.tr("已连接") + " · " + a.tr(link.Route.Label()) + " · " + name, true
+	case a.dialCancel != nil:
+		return t.Accent, true, a.tr("正在连接"), true
+	default:
+		return ui.Transparent, false, "", false
+	}
+}
+
+// sidebarTransientStatus only shows states that cannot live on the Devices
+// nav item: errors, transfers in flight, and standalone mode (where Devices is
+// hidden so the user still sees why networking is off).
+func (a *app) sidebarTransientStatus(c *ui.Context, t *ui.Theme) {
+	failure := ""
+	if a.status == a.statusError {
+		failure = a.statusError
+	}
+	if failure == "" && !a.paused && !a.privacyMode && !a.standalone {
+		failure = a.syncFailure
+	}
+	_, transferring := a.transferStatusText()
+	mode := ""
+	if a.standalone {
+		mode = "单机模式"
+	} else if a.privacyMode {
+		mode = "隐私模式"
+	}
+	if failure == "" && !transferring && mode == "" {
+		return
+	}
+	ui.Column(c.Key("sidebar-transient")).AlignSelf(ui.Stretch).Padding(4, 10).Gap(6).Shrink(0).Children(func() {
+		if mode != "" {
+			color := t.TextMuted
+			if a.privacyMode {
+				color = t.Warning
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				sidebarStatusDot(c, color, false)
+				ui.Text(c, a.tr(mode)).FontSize(11).TextColor(color).SingleLine().ContentTransition(ui.ContentTransition{})
+			})
+		}
+		if failure != "" {
+			failure = a.tr(failure)
+			ui.Text(c, failure).FontSize(11).TextColor(t.Danger).MaxLines(3).Tooltip(failure).ContentTransition(ui.ContentTransition{})
+		}
+		a.sidebarTransfer(c, t)
+	})
 }
 
 func relTime(at time.Time) string {
@@ -1582,5 +1832,5 @@ func (a *app) setPinned(id string, on bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.hist.SetPinnedContext(ctx, id, on)
+	return a.historyStore().SetPinnedContext(ctx, id, on)
 }

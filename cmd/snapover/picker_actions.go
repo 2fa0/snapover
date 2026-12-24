@@ -40,11 +40,7 @@ func (a *app) historyMatchTitle(c *ui.Context, entry history.Entry, selected boo
 	if entry.MatchField != "" {
 		return ui.Text(c, a.entryTitle(entry)).SingleLine()
 	}
-	base := c.Theme().Text
-	if selected {
-		base = c.Theme().AccentText
-	}
-	return a.historyMatchSnippet(c, entry, base, selected)
+	return a.historyMatchSnippet(c, entry, c.Theme().Text, selected)
 }
 
 func (a *app) historyMatchDetail(c *ui.Context, entry history.Entry, color ui.Color, size float32, selected bool) {
@@ -96,7 +92,7 @@ func (a *app) saveEntryNote() {
 	if history.CleanNote(note) == "" {
 		msg = "已清除备注"
 	}
-	a.startHistoryMutation(func() error { return a.hist.SetNote(id, note) }, msg, false)
+	a.startHistoryMutation(func() error { return a.historyStore().SetNote(id, note) }, msg, false)
 }
 
 func (a *app) clearEntryNote(id string, fromPicker bool) {
@@ -107,7 +103,7 @@ func (a *app) clearEntryNote(id string, fromPicker bool) {
 		a.pickRestore, a.pickRestoreID, a.pickRestoreIndex = true, id, a.pickSel
 		a.pickMutationPending = true
 	}
-	a.startHistoryMutation(func() error { return a.hist.SetNote(id, "") }, "已清除备注", false)
+	a.startHistoryMutation(func() error { return a.historyStore().SetNote(id, "") }, "已清除备注", false)
 }
 
 func (a *app) noteEditorRow(c *ui.Context, inPicker bool) {
@@ -124,11 +120,11 @@ func (a *app) noteEditorRow(c *ui.Context, inPicker bool) {
 			a.cancelEditNote()
 			return
 		}
-		if (input.Submitted() || ui.PrimaryButton(c, a.tr("保存备注")).Disabled(busy).Clicked()) && !busy {
+		if (input.Submitted() || capsulePrimaryButton(c, nil, a.tr("保存备注"), busy).Clicked()) && !busy {
 			a.saveEntryNote()
 			return
 		}
-		if ui.Button(c, a.tr("取消")).Label(a.tr("取消编辑备注")).Clicked() {
+		if capsulePillButton(c, a.tr("取消"), false, false).Label(a.tr("取消编辑备注")).Clicked() {
 			a.cancelEditNote()
 		}
 	})
@@ -148,7 +144,7 @@ func (a *app) historyMatchSnippet(c *ui.Context, entry history.Entry, base ui.Co
 	}
 	mark := matchMark{plain: base, match: base, block: c.Theme().Selection}
 	if selected {
-		mark = matchMark{plain: base.Alpha(0.78), match: base, block: base.Alpha(0.32)}
+		mark.block = c.Theme().Accent.Alpha(0.24)
 	}
 	spans := historyMatchSpans(entry, mark)
 	if a.isEN() && entry.MatchField != "" && len(spans) > 0 {
@@ -194,6 +190,31 @@ func pinShortcutLabel(key int) string {
 		return fmt.Sprintf("⌘%d", key)
 	}
 	return fmt.Sprintf("Ctrl+%d", key)
+}
+
+func (a *app) pickerShortcutFooter(c *ui.Context, t *ui.Theme) {
+	pinKeys := "Ctrl+Shift+P"
+	delKeys := "Ctrl+Shift+⌫"
+	if runtime.GOOS == "darwin" {
+		pinKeys = "⇧⌘P"
+		delKeys = "⇧⌘⌫"
+	}
+	hints := []struct{ keys, label string }{
+		{"↵", a.tr("粘贴")},
+		{pinKeys, a.tr("置顶")},
+		{delKeys, a.tr("删除")},
+	}
+	ui.Row(c).Gap(12).Padding(2, 2, 0, 2).AlignItems(ui.Center).Shrink(0).Children(func() {
+		for _, h := range hints {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Row(c).Padding(1, 5).Radius(4).Background(t.SurfaceHover.Alpha(0.85)).
+					Border(1, t.Border.Alpha(0.7)).Children(func() {
+					ui.Text(c, h.keys).FontSize(10).TextColor(t.TextMuted).SingleLine()
+				})
+				ui.Text(c, h.label).FontSize(11).TextColor(t.TextMuted.Alpha(0.9)).SingleLine()
+			})
+		}
+	})
 }
 
 // pickerActionKey is also attached to the input: Enter and deletion keys
@@ -257,7 +278,7 @@ func (a *app) performPickerAction(id, action string) {
 			if action == "pin" {
 				a.startHistoryMutation(func() error { return a.setPinned(id, !entry.Pinned) }, "已更新置顶", false)
 			} else {
-				a.startHistoryMutation(func() error { return a.hist.Delete(id) }, "已删除", false)
+				a.startHistoryMutation(func() error { return a.historyStore().Delete(id) }, "已删除", false)
 			}
 		}
 		return
@@ -361,7 +382,7 @@ func (a *app) historyEntryMenu(m *ui.Menu, entry history.Entry) {
 		m.Item(a.tr("快捷粘贴：" + pinShortcutLabel(entry.PinKey) + "（快速历史内）")).Disabled(true)
 	}
 	if m.Item(a.tr("删除")).Disabled(a.historyCleanupPending != nil).Chosen() {
-		a.startHistoryMutation(func() error { return a.hist.Delete(entry.ID) }, "已删除", false)
+		a.startHistoryMutation(func() error { return a.historyStore().Delete(entry.ID) }, "已删除", false)
 	}
 }
 

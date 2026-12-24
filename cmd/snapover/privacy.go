@@ -224,20 +224,32 @@ func (a *app) chooseApplication() {
 	if runtime.GOOS == "windows" {
 		ext = ".exe"
 	}
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:  a.win,
-		Title:   a.tr("选择应用程序"),
-		Filters: []mygo.FileFilter{{Name: a.tr("应用程序"), Extensions: []string{strings.TrimPrefix(ext, ".")}}},
-	})
-	if err != nil || len(paths) == 0 {
-		return
-	}
-	entry := settings.ExcludedApp{Name: strings.TrimSuffix(filepath.Base(paths[0]), ext)}
-	if described, err := apps.Describe(paths[0]); err == nil {
-		entry = settings.ExcludedApp{ID: described.ID, Name: described.Name}
-		a.rememberIcon(described)
-	}
-	a.addApplication(entry)
+	parent := a.win
+	title := a.tr("选择应用程序")
+	filterName := a.tr("应用程序")
+	filterExt := strings.TrimPrefix(ext, ".")
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:  parent,
+			Title:   title,
+			Filters: []mygo.FileFilter{{Name: filterName, Extensions: []string{filterExt}}},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		path := paths[0]
+		entry := settings.ExcludedApp{Name: strings.TrimSuffix(filepath.Base(path), ext)}
+		described, descErr := apps.Describe(path)
+		if descErr == nil {
+			entry = settings.ExcludedApp{ID: described.ID, Name: described.Name}
+		}
+		a.update(func() {
+			if descErr == nil {
+				a.rememberIcon(described)
+			}
+			a.addApplication(entry)
+		})
+	}()
 }
 
 // refreshRunningApps reloads the running apps off the UI thread; converting

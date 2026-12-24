@@ -86,7 +86,7 @@ func (a *app) startHistoryPasteMode(id string, picker *mygo.Window, copyOnly boo
 
 func (a *app) prepareHistoryPaste(r *pasteRequest) {
 	a.pasteWorker = r
-	store, board, ctx := a.hist, a.board, r.ctx
+	store, board, ctx, hasRoot := a.historyStore(), a.board, r.ctx, a.root != nil
 	go func() {
 		item, err := store.PasteItem(r.id)
 		var prepared clip.PreparedWrite
@@ -103,7 +103,7 @@ func (a *app) prepareHistoryPaste(r *pasteRequest) {
 			prepared, item, err = clip.PreparedWrite{}, clip.Item{}, ctx.Err()
 		}
 		r.result <- pasteResult{item: item, err: err, prepared: prepared}
-		if a.root != nil {
+		if hasRoot {
 			a.update(func() { a.completeHistoryPaste(r) })
 		}
 	}()

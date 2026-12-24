@@ -72,6 +72,7 @@ func TestStandaloneHidesNetworkNavigation(t *testing.T) {
 func TestStandaloneSettingsHideSyncRows(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.standalone = true
+	a.settingsTab = settingsTabSync
 	tt := ui.NewTester(a.settingsPage, 800, 900)
 	if _, ok := tt.Find("单机模式"); !ok {
 		t.Fatal("standalone switch is missing")

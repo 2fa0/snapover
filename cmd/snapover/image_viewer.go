@@ -153,7 +153,7 @@ func (a *app) loadViewerImage(v *imageViewerState) {
 	}
 	request := &struct{ id string }{v.id}
 	v.request = request
-	store, work, ctx := a.hist, a.viewerWork, v.ctx
+	store, work, ctx := a.historyStore(), a.viewerWork, v.ctx
 	go func() {
 		// A canceled decode may still be returning from disk or PNG decoding.
 		// A replacement waits for it instead of starting another full decode.
@@ -682,7 +682,7 @@ func (v *imageViewerState) stageAndOpenSystem() error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	path, err := v.app.hist.StageImage(v.id)
+	path, err := v.app.historyStore().StageImage(v.id)
 	if err != nil {
 		return err
 	}

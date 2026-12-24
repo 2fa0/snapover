@@ -207,7 +207,13 @@ func TestWebAccessEndToEnd(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(map[string]string{"t": a.webAccess.IssueToken()})
-	resp, err = client.Post(base+"/api/session", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, base+"/api/session", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Snapover", "1")
+	resp, err = client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,5 +354,68 @@ func TestWebAccessDisableOnSaveError(t *testing.T) {
 	a.applyWebAccessToggle()
 	if a.webError == "" || a.webEnabled || a.webAccess.Running() || a.cfg.Values.WebAccessEnabled {
 		t.Fatal("save failure left sharing enabled")
+	}
+}
+
+func TestFilesViewShowsConnectedWebPhone(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.root = t.Context()
+	a.webAccess = webclip.New(webclip.Options{Source: webSource{a: a}, Lang: a.lang})
+	if err := a.webAccess.Start(a.root); err != nil {
+		t.Skipf("listener unavailable: %v", err)
+	}
+	defer a.webAccess.Stop()
+	a.webEnabled = true
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", a.webAccess.Port())
+	body, _ := json.Marshal(map[string]string{"t": a.webAccess.IssueToken()})
+	req, err := http.NewRequest(http.MethodPost, base+"/api/session", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Snapover", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("redeem status = %d", resp.StatusCode)
+	}
+
+	path := filepath.Join(t.TempDir(), "notes.pdf")
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.selectFile([]string{path})
+
+	tt := ui.NewTester(a.filesView, 460, 420)
+	if !tt.HasText("网页访问") || !tt.HasText("127.0.0.1 · #1") || !tt.HasText("发送") || !tt.HasText("扫码获取") {
+		t.Fatal("connected web phone missing from files view")
+	}
+	if phones := a.webAccess.Phones(); len(phones) != 1 || a.webTargetID != phones[0].ID {
+		t.Fatalf("single web phone was not auto-selected: phones=%+v target=%q", phones, a.webTargetID)
+	}
+}
+
+func TestStopWebAccessClearsTargetID(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.webTargetID = "stale-phone"
+	a.stopWebAccess()
+	if a.webTargetID != "" {
+		t.Fatalf("stopWebAccess left stale webTargetID = %q", a.webTargetID)
+	}
+}
+
+func TestSaveFileLimitUpdatesLocalSendConfig(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.maxFileText = "128"
+	a.saveFileLimit()
+	if a.maxFileError != "" {
+		t.Fatalf("saveFileLimit error: %s", a.maxFileError)
+	}
+	if got := a.localSendConfig().MaxFileSize; got != 128<<20 {
+		t.Fatalf("localSendConfig().MaxFileSize = %d, want %d", got, 128<<20)
 	}
 }

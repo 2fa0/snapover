@@ -38,8 +38,11 @@ func (a *app) choosePinnedBackup(importing bool) {
 	if a.backupBusy {
 		return
 	}
+	parent, store := a.win, a.historyStore()
+	if store == nil {
+		return
+	}
 	a.backupBusy, a.backupMessage = true, ""
-	parent, store := a.win, a.hist
 	ctx := a.root
 	if ctx == nil {
 		ctx = context.Background()

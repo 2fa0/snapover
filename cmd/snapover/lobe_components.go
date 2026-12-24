@@ -24,9 +24,10 @@ var (
 // they do on typing; changing the bound string does not emit Changed().
 func (a *app) searchBar(c *ui.Context, query *string, label string, loading bool) (ui.Element, bool) {
 	t := c.Theme()
-	root := ui.Row(c).Grow(1).MinWidth(0).MinHeight(32).Padding(0, 12).Gap(8).
-		Radius(t.Radius).AlignItems(ui.Center).FontSize(14).TextColor(t.Text).
+	root := ui.Row(c).Grow(1).MinWidth(0).MinHeight(34).Padding(0, 14).Gap(8).
+		Radius(999).AlignItems(ui.Center).FontSize(14).TextColor(t.Text).
 		Cursor(ui.CursorText).Background(t.Surface).
+		Shadow(0, 2, 8, -2, capsuleShadow(t)).
 		Transition(ui.ElementTransition{Duration: 150 * time.Millisecond, Colors: true, Shadows: true})
 	var input ui.Element
 	cleared := false
@@ -55,9 +56,9 @@ func (a *app) searchBar(c *ui.Context, query *string, label string, loading bool
 	})
 	root.Border(1, t.Border)
 	if input.Focused() {
-		root.Border(1, t.Accent).Shadow(0, 0, 0, 2, t.Accent.Alpha(0.12))
+		root.Border(1, t.Accent.Alpha(0.72)).Shadow(0, 0, 0, 2, t.Accent.Alpha(0.08))
 	} else if root.Hovered() {
-		root.Border(1, t.TextMuted)
+		root.Border(1, t.Border.Mix(t.TextMuted, 0.45))
 	}
 	return input, cleared
 }
@@ -114,8 +115,8 @@ func (a *app) numberInput(c *ui.Context, value *string, label string, min, max i
 	})
 	border := t.Border
 	if input.Focused() {
-		border = t.Accent
-		root.Shadow(0, 0, 0, 2, t.Accent.Alpha(0.12))
+		border = t.Accent.Alpha(0.72)
+		root.Shadow(0, 0, 0, 2, t.Accent.Alpha(0.08))
 	}
 	if text := strings.TrimSpace(*value); text != "" {
 		n, err := strconv.ParseInt(text, 10, 64)

@@ -159,6 +159,12 @@ func (a *app) loadPickPreview(id string, parent *mygo.Window) {
 			break
 		}
 	}
+	if entry.ID == "" {
+		a.pickLoading = false
+		a.pickPreview.request = nil
+		return
+	}
+	store := a.historyStore()
 	go func() {
 		var bmp *ui.Bitmap
 		var text string
@@ -168,11 +174,11 @@ func (a *app) loadPickPreview(id string, parent *mygo.Window) {
 		isText := entry.Kind == string(clip.KindText)
 		isFiles := entry.Kind == string(clip.KindFiles)
 		if isFiles {
-			files, err = a.hist.FilePreview(id)
+			files, err = store.FilePreview(id)
 		} else if isText {
-			text, more, err = a.hist.TextPreview(id)
+			text, more, err = store.TextPreview(id)
 		} else {
-			bmp, err = previewBitmap(a.hist, id)
+			bmp, err = previewBitmap(store, id)
 		}
 		mygo.RunOnMain(func() {
 			a.finishPreviewLoad()
@@ -221,18 +227,23 @@ func (a *app) loadPickPreview(id string, parent *mygo.Window) {
 					box.Children(func() {
 						if isFiles {
 							a.pickFilePreview(c, files, err)
+							if err != nil {
+								return
+							}
+							ui.Text(c, formatSize(entry.Size)).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+							return
 						} else if isText {
 							a.pickTextPreview(c, textPreview, err)
+							if err != nil || textPreview == nil {
+								return
+							}
 						} else if bmp == nil {
 							ui.Text(c, a.tr("图片预览加载失败，请重新悬停重试")).TextColor(t.TextMuted)
+							return
 						} else {
 							// Fit the whole picture. A long screenshot becomes a strip;
 							// reading it is the system viewer's job, not this card's.
 							ui.Image(c, bmp).Grow(1).Shrink(1).FillWidth().MaxHeight(float32(h)).Fit(ui.Contain)
-						}
-						if isFiles {
-							ui.Text(c, formatSize(entry.Size)).FontSize(11).TextColor(t.TextMuted).Shrink(0)
-							return
 						}
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 							meta := fmt.Sprintf("%d × %d", entry.Width, entry.Height)

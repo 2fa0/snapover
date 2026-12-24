@@ -103,6 +103,7 @@ func TestMainNavigationRemainsImmediateDuringMotion(t *testing.T) {
 		if tt.HasText("测试电脑") {
 			t.Fatal("sidebar still shows the local device name")
 		}
+		clickInterface(t, tt, "复制历史")
 		tt.Key(0, ui.KeyDown)
 		if a.page != pageDevices {
 			t.Fatal("sidebar keyboard navigation stopped working")
@@ -217,8 +218,8 @@ func TestHistoryFilterActionsKeepPinnedRecords(t *testing.T) {
 	a.page = pageHistory
 	tt := ui.NewTester(a.view, 960, 640)
 	clickInterface(t, tt, "图片")
-	if len(a.shown()) != 1 || a.histSel != -1 {
-		t.Fatal("filter should show only the image with no old selection")
+	if len(a.shown()) != 1 || a.histSel != 0 {
+		t.Fatal("filter should show only the image and select it for preview")
 	}
 	clickInterface(t, tt, entryTitle(a.shown()[0]))
 	clickInterface(t, tt, "删除")
@@ -242,6 +243,7 @@ func TestHistoryFilterActionsKeepPinnedRecords(t *testing.T) {
 func TestSettingsControlsPersistPolicy(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.page = pageSettings
+	a.settingsTab = settingsTabSync
 	tt := ui.NewTester(a.view, 960, 640)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	clickInterface(t, tt, "暂停同步开关")
@@ -272,6 +274,7 @@ func TestSettingsControlsPersistPolicy(t *testing.T) {
 
 func TestTextLimitInputAppliesAndRejectsInvalidValues(t *testing.T) {
 	a := interfaceTestApp(t)
+	a.settingsTab = settingsTabSync
 	tt := ui.NewTester(a.settingsPage, 960, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	clickInterface(t, tt, "大小限制")
@@ -754,8 +757,8 @@ func TestSettingsInteropTabAndStandaloneHiding(t *testing.T) {
 
 	a.standalone = true
 	tt.Frame()
-	if tt.HasText("手机与互通") || a.settingsTab != settingsTabSync {
-		t.Fatal("standalone mode should hide the interop tab and fall back to sync")
+	if tt.HasText("手机与互通") || a.settingsTab != settingsTabGeneral {
+		t.Fatal("standalone mode should hide the interop tab and fall back to general")
 	}
 
 	clickInterface(t, tt, "通用")

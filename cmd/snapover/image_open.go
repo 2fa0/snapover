@@ -36,7 +36,7 @@ func defaultImageSaveName(entry history.Entry) string {
 }
 
 func (a *app) saveImageAs(entry history.Entry, dialogParent *mygo.Window) {
-	store := a.hist
+	store := a.historyStore()
 	title := a.tr("图片另存为")
 	filterName := a.tr("PNG 图片")
 	defaultName := defaultImageSaveName(entry)

@@ -115,7 +115,7 @@ func (a *app) languageSettings(c *ui.Context) {
 		}
 	}
 	settingRow(c, a.tr("界面语言"), "", func() {
-		if ui.Segmented(c, &selected, a.tr("跟随系统"), "简体中文", "English").Label(a.tr("界面语言")).Changed() {
+		if capsuleSegmented(c, &selected, a.tr("界面语言"), a.tr("跟随系统"), "简体中文", "English").Changed() {
 			a.saveLanguageChoice(selected)
 		}
 	})
@@ -1040,6 +1040,11 @@ var enStrings = map[string]string{
 	"同步":          "Synced",
 	"对端":          "Peer",
 	"刚刚":          "Just now",
+	"今天":          "Today",
+	"昨天":          "Yesterday",
+	"更早":          "Earlier",
+	"选择一条记录预览":    "Select an item to preview",
+	"松开以发送文件":     "Drop to send files",
 	"复制":          "Copy",
 	"取消置顶":        "Unpin",
 	"置顶当前记录":      "Pin selected item",
@@ -1222,20 +1227,24 @@ var enStrings = map[string]string{
 	"手机访问": "Phone Access",
 	"网页访问": "Web Access",
 	"通过明文 HTTP 分享历史，仅在可信局域网开启": "History is shared over plain HTTP. Use only on trusted networks.",
-	"二维码":                 "QR Code",
-	"显示手机扫码的二维码":          "Show the QR code for your phone",
-	"%d 台设备已连接":           "%d devices connected",
-	"断开":                  "Disconnect",
-	"断开所有已连接的设备":          "Disconnect every connected device",
-	"手机访问 · Snapover":     "Phone Access · Snapover",
-	"用手机相机扫描":             "Scan with your phone camera",
-	"刷新二维码":               "New QR Code",
-	"重新生成二维码":             "Create a new QR code",
-	"启动网页访问失败：":           "Could not start web access: ",
-	"网页访问没有在运行":           "Web access is not running",
-	"无法生成二维码":             "Could not create the QR code",
-	"无法生成二维码：":            "Could not create the QR code: ",
-	"隐私模式开启时暂停访问":         "Paused while Privacy Mode is on",
-	"没有可用的局域网 IPv4 地址":    "No LAN IPv4 address available",
-	"保存设置失败，请检查数据目录权限后重试": "Failed to save the setting; check write access to the data folder and try again",
+	"二维码":                  "QR Code",
+	"显示手机扫码的二维码":           "Show the QR code for your phone",
+	"%d 台设备已连接":            "%d devices connected",
+	"断开":                   "Disconnect",
+	"断开所有已连接的设备":           "Disconnect every connected device",
+	"手机访问 · Snapover":      "Phone Access · Snapover",
+	"用手机相机扫描":              "Scan with your phone camera",
+	"刷新二维码":                "New QR Code",
+	"重新生成二维码":              "Create a new QR code",
+	"启动网页访问失败：":            "Could not start web access: ",
+	"网页访问没有在运行":            "Web access is not running",
+	"无法生成二维码":              "Could not create the QR code",
+	"无法生成二维码：":             "Could not create the QR code: ",
+	"隐私模式开启时暂停访问":          "Paused while Privacy Mode is on",
+	"没有可用的局域网 IPv4 地址":     "No LAN IPv4 address available",
+	"保存设置失败，请检查数据目录权限后重试":  "Failed to save the setting; check write access to the data folder and try again",
+	"正在推送到手机网页…":           "Sending to phone browser…",
+	"已推送到手机网页，等待下载":        "Sent to phone browser, waiting for download",
+	"发送失败，请检查手机连接和文件状态":    "Could not send. Check the phone connection and selected files.",
+	"无法读取文件，请确认文件存在且为普通文件": "Cannot read file. Make sure it exists and is a regular file.",
 }

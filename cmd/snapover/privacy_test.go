@@ -16,6 +16,7 @@ import (
 func TestPrivacySettingsPersistAndTrayReflectsMode(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.page = pageSettings
+	a.settingsTab = settingsTabSync
 	tt := ui.NewTester(a.view, 960, 1000)
 	clickInterface(t, tt, "隐私模式开关")
 	a.addApplication(settings.ExcludedApp{ID: "com.apple.Safari", Name: "Safari"})
@@ -69,6 +70,7 @@ func TestNewControlsTranslateToEnglish(t *testing.T) {
 func TestApplicationListSwitchesOffAndRemovesRows(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.page = pageSettings
+	a.settingsTab = settingsTabSync
 	a.showPrivacy = true
 	a.addApplication(settings.ExcludedApp{ID: "com.apple.Safari", Name: "Safari"})
 	a.addApplication(settings.ExcludedApp{ID: "com.1password.1password", Name: "1Password"})
@@ -106,6 +108,7 @@ func testIconPNG(t *testing.T) []byte {
 func TestRunningAppMenuAddsTheAppOnce(t *testing.T) {
 	a := interfaceTestApp(t)
 	a.page = pageSettings
+	a.settingsTab = settingsTabSync
 	a.showPrivacy = true
 	icon := testIconPNG(t)
 	a.runningApps = []apps.App{

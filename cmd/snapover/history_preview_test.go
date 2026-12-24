@@ -28,9 +28,9 @@ func TestMainHistoryHoverUsesRowBoundsAndSkipsShortText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := interfaceTestApp(t)
 			a.page, a.entries = pageHistory, []history.Entry{tc.entry}
-			// Exercise hover routing without creating a native preview window.
+			// Exercise hover routing in single-column mode without creating a native preview window.
 			a.win, a.pickLoading = new(mygo.Window), true
-			tt := ui.NewTester(a.view, 960, 640)
+			tt := ui.NewTester(a.view, 720, 640)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 			bounds, ok := tt.Find(entryTitle(tc.entry))
 			if !ok {

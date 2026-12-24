@@ -47,7 +47,7 @@ func (a *app) openPicker(atPointer bool, source string) {
 		a.pasteTo = t
 	}
 	a.pickNeedsAccess = runtime.GOOS == "darwin" && !paste.Allowed()
-	if a.hist != nil {
+	if a.historyStore() != nil {
 		a.refreshEntries()
 	}
 	a.pickQuery = ""
@@ -508,17 +508,19 @@ func (a *app) pickerView(c *ui.Context) {
 		return
 	}
 	a.pollHistoryPaste(c)
-	for _, shortcut := range []struct {
-		mods ui.Modifiers
-		key  ui.Key
-	}{{ui.Alt, ui.KeyEnter}, {ui.Cmd | ui.Shift, ui.KeyP}, {ui.Cmd | ui.Shift, ui.KeyBackspace}} {
-		if c.Shortcut(shortcut.mods, shortcut.key) {
-			a.pickerActionKey(shortcut.mods, shortcut.key)
+	if !editingNote {
+		for _, shortcut := range []struct {
+			mods ui.Modifiers
+			key  ui.Key
+		}{{ui.Alt, ui.KeyEnter}, {ui.Cmd | ui.Shift, ui.KeyP}, {ui.Cmd | ui.Shift, ui.KeyBackspace}} {
+			if c.Shortcut(shortcut.mods, shortcut.key) {
+				a.pickerActionKey(shortcut.mods, shortcut.key)
+			}
 		}
-	}
-	for key := ui.Key1; key <= ui.Key9; key++ {
-		if c.Shortcut(ui.Cmd, key) {
-			a.pickerActionKey(ui.Cmd, key)
+		for key := ui.Key1; key <= ui.Key9; key++ {
+			if c.Shortcut(ui.Cmd, key) {
+				a.pickerActionKey(ui.Cmd, key)
+			}
 		}
 	}
 	if a.historyCleanupPending != nil {
@@ -542,7 +544,7 @@ func (a *app) pickerView(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	// The window has no title bar: its padding and the seams between the
 	// search field and the list move it, as a title bar would.
-	box := ui.Column(c).Fill().Padding(14).Gap(10).Cursor(ui.CursorGrab)
+	box := ui.Column(c).Fill().Padding(12).Gap(10).Cursor(ui.CursorGrab)
 	switch {
 	case c.Vibrancy():
 	case runtime.GOOS == "windows":
@@ -601,10 +603,12 @@ func (a *app) pickerView(c *ui.Context) {
 				ui.Text(c, a.tr(a.pickerSearch.countLabel(len(shown)))).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			}
 		})
+		queryChanged := false
 		a.sourceSuggestionChips(c, a.pickQuery, func(name string) {
 			a.pickQuery = name
 			a.pickRestore, a.pickRestoreID, a.pickRestoreIndex = true, "", 0
 			a.pickSel = 0
+			queryChanged = true
 			a.pickList.ScrollTo(0, ui.Start)
 			searchField.Focus()
 		})
@@ -618,6 +622,7 @@ func (a *app) pickerView(c *ui.Context) {
 					a.pickQuery = ""
 					a.pickRestore, a.pickRestoreID, a.pickRestoreIndex = true, "", 0
 					a.pickSel = 0
+					queryChanged = true
 					a.pickList.ScrollTo(0, ui.Start)
 					searchField.Focus()
 					c.Invalidate()
@@ -625,11 +630,11 @@ func (a *app) pickerView(c *ui.Context) {
 			})
 		default:
 			// The search field handles the list's navigation keys.
-			a.pickList.KeepAccent = true
+			styleHistoryList(&a.pickList, t)
 			list := ui.List(c, &a.pickList, len(shown), func(i int) {
 				entry := shown[i]
 				sel := i == a.pickSel
-				row := ui.Row(c.Key("pick-row:"+entry.ID)).Padding(9, 6).Gap(10).AlignItems(ui.Center)
+				row := ui.Row(c.Key("pick-row:"+entry.ID)).Padding(8, 10).Gap(10).AlignItems(ui.Center)
 				row.ContextMenu(func(m *ui.Menu) {
 					a.pickSel = i
 					a.pickerEntryMenu(m, entry)
@@ -646,7 +651,7 @@ func (a *app) pickerView(c *ui.Context) {
 								ui.Icon(c, pinIcon).FontSize(11).TextColor(rowMetaColor(t, sel)).Shrink(0)
 							}
 							a.historySource(c, entry, rowMetaColor(t, sel), 11)
-							ui.Text(c, a.tr(relTime(entry.At))).FontSize(11).TextColor(rowMetaColor(t, sel)).SingleLine().Shrink(0)
+							ui.Text(c, a.tr(relTime(entry.At))).FontSize(11).TextColor(rowMetaColor(t, sel)).FontFeatures("tnum").SingleLine().Shrink(0)
 						})
 					})
 					if entry.Pinned && entry.PinKey > 0 && entry.PinKey <= 9 {
@@ -657,14 +662,14 @@ func (a *app) pickerView(c *ui.Context) {
 				if row.Hovered() && rowNeedsPreview(c, entry, titleText, title) {
 					hoverID, hoverBounds = entry.ID, row.Bounds()
 				}
-			}).Grow(1)
+			}).Grow(1).Gap(2).Padding(0, 10, 0, 0)
 			if list.Submitted() {
 				a.pastePicked()
 			}
 		}
 		// List first reconciles its old selected key. Restore afterwards so
 		// deleting that key cannot overwrite the adjacent row we selected.
-		if a.pickRestore {
+		if a.pickRestore && !queryChanged {
 			a.restorePickSelection(shown)
 			if !a.pickRestore {
 				c.After(time.Millisecond)
@@ -674,10 +679,11 @@ func (a *app) pickerView(c *ui.Context) {
 			ui.Text(c, a.tr(a.pickFlash)).FontSize(12).TextColor(t.TextMuted)
 		}
 		// Only a state that changes what pasting can do earns a line here; the
-		// everyday actions and their shortcuts live in the context menu.
+		// everyday actions live in the context menu as well.
 		if a.pickNeedsAccess {
 			ui.Text(c, a.tr("首次粘贴需要在辅助功能里允许 Snapover")).FontSize(11).TextColor(t.TextMuted)
 		}
+		a.pickerShortcutFooter(c, t)
 	})
 	a.dragPickerMove(box)
 	width, _ := c.Size()
@@ -740,6 +746,27 @@ func (a *app) deliverPaste(serial, sequence uint64, target paste.Target, isFiles
 		}
 	})
 	if err == nil && wait(60*time.Millisecond) {
+		deadline := time.Now().Add(400 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			down := false
+			canceled := false
+			mygo.RunOnMain(func() {
+				if ctx.Err() != nil || a.pasteSerial.Load() != serial {
+					canceled = true
+					return
+				}
+				down = paste.ModifiersDown()
+			})
+			if canceled {
+				return
+			}
+			if !down {
+				break
+			}
+			if !wait(20 * time.Millisecond) {
+				return
+			}
+		}
 		mygo.RunOnMain(func() {
 			if ctx.Err() == nil && a.pasteSerial.Load() == serial {
 				err = sendHistoryPaste(a.board, sequence, func() error {

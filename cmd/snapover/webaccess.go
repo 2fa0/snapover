@@ -23,7 +23,7 @@ import (
 type webSource struct{ a *app }
 
 func (s webSource) Items(limit int) []webclip.Item {
-	entries := s.a.hist.List()
+	entries := s.a.historyStore().List()
 	if limit > 0 && len(entries) > limit {
 		entries = entries[:limit]
 	}
@@ -50,11 +50,12 @@ func webItem(entry history.Entry) webclip.Item {
 }
 
 func (s webSource) Text(id string) (string, error) {
-	entry, ok := s.a.hist.Find(id)
+	store := s.a.historyStore()
+	entry, ok := store.Find(id)
 	if !ok || entry.Kind != string(clip.KindText) {
 		return "", os.ErrNotExist
 	}
-	item, err := s.a.hist.PasteItem(id)
+	item, err := store.PasteItem(id)
 	if err != nil {
 		return "", err
 	}
@@ -65,15 +66,15 @@ func (s webSource) Text(id string) (string, error) {
 }
 
 func (s webSource) Thumb(id string) ([]byte, error) {
-	return s.a.hist.Thumb(id)
+	return s.a.historyStore().Thumb(id)
 }
 
 func (s webSource) Image(id string) ([]byte, error) {
-	return s.a.hist.ImageBytes(id)
+	return s.a.historyStore().ImageBytes(id)
 }
 
 func (s webSource) Files(id string) ([]webclip.File, error) {
-	entry, ok := s.a.hist.Find(id)
+	entry, ok := s.a.historyStore().Find(id)
 	if !ok || entry.Kind != string(clip.KindFiles) {
 		return nil, os.ErrNotExist
 	}
@@ -96,7 +97,7 @@ func (s webSource) Files(id string) ([]webclip.File, error) {
 }
 
 func (s webSource) archivePaths(id string) ([]string, error) {
-	entry, ok := s.a.hist.Find(id)
+	entry, ok := s.a.historyStore().Find(id)
 	if !ok || entry.Kind != string(clip.KindFiles) || (!entry.Folder && entry.FileCount < 2) {
 		return nil, os.ErrNotExist
 	}
@@ -127,7 +128,7 @@ func (a *app) initWebAccess() {
 	a.webLang.Store(a.lang())
 	a.webAccess = webclip.New(webclip.Options{
 		Source:       webSource{a: a},
-		ListChanged:  a.hist.ListChanged,
+		ListChanged:  func() <-chan struct{} { return a.historyStore().ListChanged() },
 		ArchivePaths: webSource{a: a}.archivePaths,
 		FileLimit:    a.engine.FileLimit,
 		TextLimit:    a.engine.TextLimit,
@@ -163,6 +164,7 @@ func (a *app) startWebAccess() {
 func (a *app) stopWebAccess() {
 	a.closePickup()
 	a.webReceive = false
+	a.webTargetID = ""
 	if a.webCancel != nil {
 		a.webCancel()
 		a.webCancel = nil
@@ -251,7 +253,11 @@ func (a *app) webAccessSettings(c *ui.Context) {
 	})
 	for _, phone := range a.webAccess.Phones() {
 		cardDivider(c)
-		settingRow(c, phone.Address, phone.Pending, func() {
+		pending := phone.Pending
+		if phone.PendingCount > 1 {
+			pending = a.trf("%s 等 %d 个文件", "%s (%d files)", phone.Pending, phone.PendingCount)
+		}
+		settingRow(c, phone.Address, pending, func() {
 			if a.webReceive {
 				if ui.Checkbox(c, &phone.Receive, a.trf("允许发送", "Can send")).Changed() {
 					a.webAccess.SetPhoneReceive(phone.ID, phone.Receive)
@@ -260,31 +266,79 @@ func (a *app) webAccessSettings(c *ui.Context) {
 			if ui.Button(c, a.tr("断开")).Clicked() {
 				a.webAccess.Disconnect(phone.ID)
 			}
-			label := a.trf("发送到手机", "Send to phone")
-			if phone.Pending != "" {
-				label = a.trf("替换文件", "Replace file")
-			}
-			if ui.Button(c, label).Clicked() {
+			if ui.Button(c, a.trf("发送到手机", "Send to phone")).Clicked() {
 				a.offerPhoneFile(phone.ID)
 			}
 		})
 	}
 }
 
+func (a *app) webPhones() []webclip.Phone {
+	if !a.webEnabled || a.privacyMode || a.standalone || a.webAccess == nil || !a.webAccess.Running() {
+		return nil
+	}
+	return a.webAccess.Phones()
+}
+
+func findWebPhone(phones []webclip.Phone, id string) *webclip.Phone {
+	if id == "" {
+		return nil
+	}
+	for i := range phones {
+		if phones[i].ID == id {
+			return &phones[i]
+		}
+	}
+	return nil
+}
+
+func (a *app) selectWebTarget(id string) {
+	a.lsTargetFP = ""
+	a.clearLocalSendPIN()
+	a.webTargetID = id
+	a.fileSent = false
+}
+
+func (a *app) sendSelectedToWebPhone(phone webclip.Phone) {
+	if a.fileBusy || !a.fileSelected() || a.webAccess == nil || !a.webAccess.Running() {
+		return
+	}
+	paths := append([]string(nil), a.filePaths...)
+	service := a.webAccess
+	a.fileCommandHint = ""
+	a.fileSent = false
+	a.fileBusy = true
+	a.fileMessage = "正在推送到手机网页…"
+	a.fileRecipient = phone.Address
+	go func() {
+		err := service.OfferFiles(phone.ID, paths)
+		a.updateFiles(func() {
+			a.fileBusy = false
+			if err != nil {
+				a.fileSent = false
+				a.fileMessage = "发送失败，请检查手机连接和文件状态"
+				return
+			}
+			a.fileSent = true
+			a.fileMessage = "已推送到手机网页，等待下载"
+		})
+	}()
+}
+
 func (a *app) offerPhoneFile(id string) {
 	parent, title, service := a.win, a.tr("选择要发送的文件"), a.webAccess
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title, Multiple: true})
 		if err == nil && len(paths) == 0 {
 			return
 		}
 		if err == nil {
-			err = service.OfferFile(id, paths[0])
+			err = service.OfferFiles(id, paths)
 		}
 		a.update(func() {
 			a.webError = ""
 			if err != nil {
-				a.webError = a.trf("发送失败，请检查手机连接和文件大小", "Could not send. Check the phone connection and file size.")
+				a.webError = a.trf("发送失败，请检查手机连接和文件状态", "Could not send. Check the phone connection and selected files.")
 			}
 		})
 	}()

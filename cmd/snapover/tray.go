@@ -79,15 +79,14 @@ func (a *app) menuBarIconSettings(c *ui.Context) {
 	// instead of three bordered buttons with a small glyph lost inside.
 	settingRow(c, a.tr(title), "", func() {
 		parts := ui.SegmentedBase(c, &selected, len(ids))
-		parts.Track.Label(a.tr(title)).Gap(4).Padding(4).Radius(10).Border(1, t.Border).
+		parts.Track.Label(a.tr(title)).Gap(3).Padding(3).Radius(999).Border(1, t.Border.Alpha(0.8)).
 			Background(t.Background).Children(func() {
 			for i, name := range []string{"邮筒", "小鸟", "信封"} {
-				cell := parts.Segment(i).Label(a.tr(name)).Size(30, 30).Radius(7)
-				if cell.Hovered() {
-					cell.Background(t.SurfaceHover)
-				}
+				cell := parts.Segment(i).Label(a.tr(name)).Size(30, 30).Radius(999).Transition(navMotion)
 				if selected == i {
-					cell.Border(2, t.Accent)
+					cell.Background(t.Surface).Border(1.5, t.Accent).Shadow(0, 1, 4, -1, capsuleShadow(t))
+				} else if cell.Hovered() {
+					cell.Background(t.SurfaceHover)
 				}
 				cell.Children(func() {
 					if bmp := a.menuBarIconPreview(ids[i], t.Dark); bmp != nil {

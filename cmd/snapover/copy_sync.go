@@ -163,7 +163,7 @@ func (a *app) saveSyncMode() {
 
 func (a *app) syncModeSettings(c *ui.Context) {
 	settingRow(c, a.tr("同步方式"), "", func() {
-		mode := ui.Segmented(c, &a.syncMode, a.tr("自动"), a.tr("手动")).Label(a.tr("同步方式"))
+		mode := capsuleSegmented(c, &a.syncMode, a.tr("同步方式"), a.tr("自动"), a.tr("手动"))
 		// What 手动 means is one hover away instead of a line that stays.
 		if a.syncMode == 1 {
 			mode.Tooltip(a.tr("普通复制仅保留在本机，按“复制并同步”快捷键发送。仍可接收对端内容。"))

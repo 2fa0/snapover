@@ -168,8 +168,9 @@ func (a *app) syncSegmentChecks(rows []segmentRow, sel discovery.Selection) {
 	}
 	if same {
 		for i := range rows {
-			a.segments[i].label = rows[i].label
-			a.segments[i].checked = sel.Scope().Allows(rows[i].key)
+			checked := sel.Scope().Allows(rows[i].key)
+			a.segments[i] = rows[i]
+			a.segments[i].checked = checked
 		}
 		return
 	}

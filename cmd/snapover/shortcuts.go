@@ -16,17 +16,17 @@ func (a *app) windowShortcuts(c *ui.Context) {
 	if a.shortcutRecording != nil || runtime.GOOS != "windows" {
 		return
 	}
-	// Keep the menu's shortcuts available without a Windows menu bar.
+	// Keep shortcuts aligned with the sidebar order without a Windows menu bar.
 	switch {
 	case c.Shortcut(ui.Ctrl, ui.KeyComma):
 		a.show(pageSettings)
+	case c.Shortcut(ui.Ctrl, ui.Key1):
+		a.show(pageHistory)
 	case c.Shortcut(ui.Ctrl, ui.Key2):
 		if !a.standalone {
 			a.show(pageDevices)
 		}
 	case c.Shortcut(ui.Ctrl, ui.Key3):
-		a.show(pageHistory)
-	case c.Shortcut(ui.Ctrl, ui.Key4):
 		if !a.standalone {
 			a.show(pageFiles)
 		}

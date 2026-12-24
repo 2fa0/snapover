@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
+	"github.com/2fa0/snapover/internal/webclip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,6 +98,7 @@ func TestFilesViewSummarizesBatchSelection(t *testing.T) {
 
 func TestExplicitFilesHaveNoSizeLimitControl(t *testing.T) {
 	a := interfaceTestApp(t)
+	a.settingsTab = settingsTabSync
 	tt := ui.NewTester(a.settingsPage, 960, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	clickInterface(t, tt, "大小限制")
@@ -137,6 +139,7 @@ func TestFileClipboardLimitSetting(t *testing.T) {
 	if a.maxFileText != "20" || a.engine.FileLimit() != 20<<20 {
 		t.Fatal("clipboard default is not 20 MB")
 	}
+	a.settingsTab = settingsTabSync
 	tt := ui.NewTester(a.settingsPage, 960, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	clickInterface(t, tt, "大小限制")
@@ -174,5 +177,89 @@ func TestFileClipboardLimitSaveFailure(t *testing.T) {
 	a.saveFileLimit()
 	if a.maxFileError == "" || a.cfg.Values.MaxFileMB != 20 || a.engine.FileLimit() != 20<<20 {
 		t.Fatal("failed save changed clipboard limit")
+	}
+}
+
+func TestFilesViewShowsQRAndWebPhoneTargets(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.root = t.Context()
+	a.webAccess = webclip.New(webclip.Options{})
+	path := filepath.Join(t.TempDir(), "deck.pdf")
+	if err := os.WriteFile(path, []byte("pdf-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty state hides the QR pickup button.
+	tt := ui.NewTester(a.filesView, 460, 420)
+	if tt.HasText("扫码获取") {
+		t.Fatal("empty files view should not show QR pickup button")
+	}
+
+	// Selecting a file offers QR pickup even with no device connected.
+	a.selectFile([]string{path})
+	tt.Frame()
+	if !tt.HasText("扫码获取") {
+		t.Fatal("selected file should offer QR pickup without a connected device")
+	}
+
+	// Privacy mode hides QR pickup.
+	a.privacyMode = true
+	tt.Frame()
+	if tt.HasText("扫码获取") {
+		t.Fatal("privacy mode should hide QR pickup button")
+	}
+	a.privacyMode = false
+
+	// When a web phone is connected, it appears as a target in the files page.
+	if err := a.webAccess.Start(a.root); err != nil {
+		t.Skipf("listener unavailable: %v", err)
+	}
+	defer a.webAccess.Stop()
+	a.webEnabled = true
+	tt.Frame()
+	if a.webTargetID != "" || tt.HasText("网页访问") {
+		t.Fatal("no web phone target should appear before a phone connects")
+	}
+}
+
+func TestFilePickupSourceDoesNotTouchHistory(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "a.txt")
+	second := filepath.Join(dir, "b.txt")
+	if err := os.WriteFile(first, []byte("alpha"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("beta"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	i1, err := os.Lstat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i2, err := os.Lstat(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filePickupSource{
+		id: filePickupID,
+		files: []webclip.File{
+			{Index: 0, Name: "a.txt", Size: i1.Size(), Path: first},
+			{Index: 1, Name: "b.txt", Size: i2.Size(), Path: second},
+		},
+		infos: []os.FileInfo{i1, i2},
+	}
+	got, err := src.Files(filePickupID)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("files = %+v, err = %v", got, err)
+	}
+	if paths, err := src.archivePaths(filePickupID); err != nil || len(paths) != 2 {
+		t.Fatalf("archivePaths = %v, err = %v", paths, err)
+	}
+	// Modifying a file after opening pickup invalidates it.
+	if err := os.WriteFile(first, []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.archivePaths(filePickupID); err == nil {
+		t.Fatal("modified file was still allowed for archive pickup")
 	}
 }
