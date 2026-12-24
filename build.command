@@ -186,7 +186,7 @@ echo "  Intel Mac 安装包：$out_dir/darwin-amd64/snapover-${version}-amd64.dm
 if [[ -n "$sign_identity" ]]; then
     for arch in darwin-arm64 darwin-amd64; do
         dr="$(/usr/bin/codesign -d -r- "$out_dir/$arch/Snapover.app" 2>&1 | sed -n 's/^\(# \)*designated => /designated => /p')"
-        echo "  签名要求（$arch）：$dr"
+        echo "  签名要求（${arch}）：$dr"
     done
 fi
 if [[ "${SNAPOVER_BUILD_DEV:-}" == 1 ]]; then
