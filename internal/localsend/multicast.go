@@ -28,20 +28,38 @@ func (s *Service) startMulticast(ctx context.Context) {
 	}
 
 	pc := ipv4.NewPacketConn(rawConn)
-	if !joinPhysicalMulticast(pc, groupAddr) {
-		_ = rawConn.Close()
-		return
-	}
 	read, err := multicastReader(rawConn.(*net.UDPConn), pc, groupIP)
 	if err != nil {
 		_ = rawConn.Close()
 		s.logWarn("无法识别 LocalSend 组播的接收网卡", "err", err)
 		return
 	}
+	joined := s.joinPhysicalMulticast(pc, groupAddr, nil)
+	if len(joined) == 0 {
+		s.logWarn("LocalSend 暂无可用物理网卡加入组播，将在后台重试")
+	}
+
+	s.multicastMu.Lock()
+	if ctx.Err() != nil {
+		s.multicastMu.Unlock()
+		_ = rawConn.Close()
+		return
+	}
+	s.multicastPC = pc
+	s.multicastGroup = groupAddr
+	s.multicastJoined = joined
+	s.multicastMu.Unlock()
 
 	go func() {
 		<-ctx.Done()
+		s.multicastMu.Lock()
+		if s.multicastPC == pc {
+			s.multicastPC = nil
+			s.multicastGroup = nil
+			s.multicastJoined = nil
+		}
 		_ = rawConn.Close()
+		s.multicastMu.Unlock()
 	}()
 
 	go func() {
@@ -98,14 +116,37 @@ func (s *Service) startMulticast(ctx context.Context) {
 
 type readMulticast func([]byte) (int, int, *net.UDPAddr, error)
 
-func joinPhysicalMulticast(pc *ipv4.PacketConn, groupAddr *net.UDPAddr) bool {
-	joined := false
-	for _, iface := range physicalMulticastInterfaces() {
-		if pc.JoinGroup(&iface, groupAddr) == nil {
-			joined = true
+func (s *Service) joinPhysicalMulticast(pc *ipv4.PacketConn, groupAddr *net.UDPAddr, alreadyJoined map[string]bool) map[string]bool {
+	ifaces := physicalMulticastInterfaces()
+	if len(ifaces) == 0 {
+		return nil
+	}
+	joined := make(map[string]bool, len(ifaces))
+	for _, iface := range ifaces {
+		key := fmt.Sprintf("%d:%s", iface.Index, iface.Name)
+		if alreadyJoined[key] {
+			joined[key] = true
+			continue
 		}
+		if err := pc.JoinGroup(&iface, groupAddr); err != nil {
+			s.logWarn("LocalSend 加入组播网卡失败", "iface", iface.Name, "err", err)
+			continue
+		}
+		joined[key] = true
 	}
 	return joined
+}
+
+func (s *Service) rejoinMulticast() {
+	if !s.Running() {
+		return
+	}
+	s.multicastMu.Lock()
+	defer s.multicastMu.Unlock()
+	if s.multicastPC == nil || s.multicastGroup == nil {
+		return
+	}
+	s.multicastJoined = s.joinPhysicalMulticast(s.multicastPC, s.multicastGroup, s.multicastJoined)
 }
 
 func physicalMulticastInterfaces() []net.Interface {

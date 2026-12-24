@@ -22,7 +22,14 @@ import (
 	"github.com/2fa0/snapover/internal/filetransfer"
 )
 
-const maxJSONBodyBytes = 4 << 20
+const (
+	maxJSONBodyBytes   = 4 << 20
+	maxPrepareFiles    = 1000
+	pinFailLimit       = 5
+	pinFailGlobalLimit = 30
+	pinFailWindow      = time.Minute
+	maxPINFailureIPs   = 256
+)
 
 type sessionFile struct {
 	meta       FileMetadata
@@ -126,17 +133,25 @@ func (s *Service) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handlePrepareUpload(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configSnapshot()
+	senderIP := remoteIP(r.RemoteAddr)
 
 	if cfg.RequirePIN || cfg.PIN != "" {
+		now := time.Now()
+		if !s.checkPINAllowed(senderIP, now) {
+			http.Error(w, "too many attempts", http.StatusTooManyRequests)
+			return
+		}
 		gotPin := r.URL.Query().Get("pin")
 		if cfg.PIN == "" || subtle.ConstantTimeCompare([]byte(gotPin), []byte(cfg.PIN)) != 1 {
+			s.recordPINFailure(senderIP, now)
 			http.Error(w, "invalid pin", http.StatusUnauthorized)
 			return
 		}
+		s.clearPINFailure(senderIP)
 	}
 
 	var req PrepareUploadRequest
-	if err := decodeJSON(w, r, &req); err != nil || len(req.Files) == 0 {
+	if err := decodeJSON(w, r, &req); err != nil || len(req.Files) == 0 || len(req.Files) > maxPrepareFiles {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
@@ -151,6 +166,10 @@ func (s *Service) handlePrepareUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid file metadata", http.StatusBadRequest)
 			return
 		}
+		if cfg.MaxFileSize > 0 && fm.Size > cfg.MaxFileSize {
+			http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		totalSize += fm.Size
 		files = append(files, fm)
 	}
@@ -163,7 +182,6 @@ func (s *Service) handlePrepareUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionID := randomHex(16)
-	senderIP := remoteIP(r.RemoteAddr)
 	senderName := strings.TrimSpace(req.Info.Alias)
 	if senderName == "" {
 		senderName = senderIP
@@ -331,10 +349,16 @@ func (s *Service) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid token", http.StatusForbidden)
 		return
 	}
+	meta := sf.meta
+	if maxSize := s.configSnapshot().MaxFileSize; maxSize > 0 && meta.Size > maxSize {
+		sess.mu.Unlock()
+		s.finishSession(sess.id)
+		http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+		return
+	}
 	sf.inProgress = true
 	sess.lastActive = time.Now()
 	fileCount := len(sess.files)
-	meta := sf.meta
 	sess.mu.Unlock()
 
 	uploadCtx, cancel := context.WithCancel(sess.ctx)
@@ -514,6 +538,68 @@ func remoteIP(remoteAddr string) string {
 		return remoteAddr
 	}
 	return host
+}
+
+func (s *Service) prunePINFailuresLocked(now time.Time) {
+	for ip, entry := range s.pinFailures {
+		if now.Sub(entry.at) > pinFailWindow {
+			delete(s.pinFailures, ip)
+		}
+	}
+	if s.pinGlobalFails.count > 0 && now.Sub(s.pinGlobalFails.at) > pinFailWindow {
+		s.pinGlobalFails = pinFailure{}
+	}
+}
+
+func (s *Service) checkPINAllowed(ip string, now time.Time) bool {
+	s.pinMu.Lock()
+	defer s.pinMu.Unlock()
+	s.prunePINFailuresLocked(now)
+	if s.pinGlobalFails.count >= pinFailGlobalLimit {
+		return false
+	}
+	if entry, ok := s.pinFailures[ip]; ok && entry.count >= pinFailLimit {
+		return false
+	}
+	return true
+}
+
+func (s *Service) recordPINFailure(ip string, now time.Time) {
+	s.pinMu.Lock()
+	defer s.pinMu.Unlock()
+	s.prunePINFailuresLocked(now)
+	if s.pinFailures == nil {
+		s.pinFailures = make(map[string]*pinFailure)
+	}
+	s.pinGlobalFails.count++
+	s.pinGlobalFails.at = now
+	entry := s.pinFailures[ip]
+	if entry == nil {
+		if len(s.pinFailures) >= maxPINFailureIPs {
+			var oldestIP string
+			var oldestAt time.Time
+			first := true
+			for k, v := range s.pinFailures {
+				if first || v.at.Before(oldestAt) {
+					oldestIP, oldestAt = k, v.at
+					first = false
+				}
+			}
+			if oldestIP != "" {
+				delete(s.pinFailures, oldestIP)
+			}
+		}
+		entry = &pinFailure{}
+		s.pinFailures[ip] = entry
+	}
+	entry.count++
+	entry.at = now
+}
+
+func (s *Service) clearPINFailure(ip string) {
+	s.pinMu.Lock()
+	defer s.pinMu.Unlock()
+	delete(s.pinFailures, ip)
 }
 
 func randomHex(nBytes int) string {

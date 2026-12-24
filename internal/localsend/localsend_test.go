@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/lan"
@@ -380,5 +382,229 @@ func TestIdleSessionExpires(t *testing.T) {
 	service.expireSession(session, time.Millisecond)
 	if service.activeSession != nil || session.ctx.Err() == nil {
 		t.Fatal("idle session retained the receive slot")
+	}
+}
+
+func TestPINRateLimitAndStopReset(t *testing.T) {
+	svc, _ := newTestService(t, "PINHost", 54260, "2468", true, func(req *IncomingRequest) {
+		req.Decide(DecisionAccept)
+	}, nil)
+	svc.mu.Lock()
+	svc.running = true
+	svc.mu.Unlock()
+
+	postPrepare := func(remoteIP, pin string) int {
+		t.Helper()
+		body := `{"info":{"alias":"S","fingerprint":"fp-sender","port":53317,"protocol":"https"},"files":{"1":{"id":"1","fileName":"a.txt","size":1,"fileType":"text/plain","preview":"a"}}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/localsend/v2/prepare-upload?pin="+pin, strings.NewReader(body))
+		req.RemoteAddr = remoteIP + ":50000"
+		rec := httptest.NewRecorder()
+		svc.handlePrepareUpload(rec, req)
+		return rec.Code
+	}
+
+	for i := 0; i < pinFailLimit; i++ {
+		if got := postPrepare("192.0.2.10", "0000"); got != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: got %d, want 401", i+1, got)
+		}
+	}
+	if got := postPrepare("192.0.2.10", "2468"); got != http.StatusTooManyRequests {
+		t.Fatalf("throttled IP with valid PIN: got %d, want 429", got)
+	}
+
+	// Another IP is unaffected and a valid PIN clears its prior failures.
+	for i := 0; i < pinFailLimit-1; i++ {
+		if got := postPrepare("192.0.2.11", "0000"); got != http.StatusUnauthorized {
+			t.Fatalf("other IP attempt %d: got %d, want 401", i+1, got)
+		}
+	}
+	svc.onText = func(context.Context, TransferEvent) error { return nil }
+	if got := postPrepare("192.0.2.11", "2468"); got != http.StatusNoContent {
+		t.Fatalf("other IP valid PIN: got %d, want 204", got)
+	}
+	svc.pinMu.Lock()
+	_, exists := svc.pinFailures["192.0.2.11"]
+	svc.pinMu.Unlock()
+	if exists {
+		t.Fatal("expected success to clear failure counter for IP")
+	}
+
+	// Stop clears all PIN failure state.
+	svc.Stop()
+	svc.pinMu.Lock()
+	remaining, global := len(svc.pinFailures), svc.pinGlobalFails.count
+	svc.pinMu.Unlock()
+	if remaining != 0 || global != 0 {
+		t.Fatalf("expected Stop to clear PIN failure counters, got map=%d global=%d", remaining, global)
+	}
+
+	// Global limit throttles across distinct IPs.
+	for i := 0; i < pinFailGlobalLimit; i++ {
+		svc.recordPINFailure(fmt.Sprintf("198.51.100.%d", i), time.Now())
+	}
+	if got := postPrepare("203.0.113.5", "2468"); got != http.StatusTooManyRequests {
+		t.Fatalf("global throttle: got %d, want 429", got)
+	}
+}
+
+func TestPrepareUploadLimitsAndUploadMaxSize(t *testing.T) {
+	svc, _ := newTestService(t, "LimitHost", 54280, "", true, func(req *IncomingRequest) {
+		req.Decide(DecisionAccept)
+	}, nil)
+
+	// Too many files rejected with 400.
+	files := make(map[string]FileMetadata, maxPrepareFiles+1)
+	for i := 0; i <= maxPrepareFiles; i++ {
+		id := strconv.Itoa(i)
+		files[id] = FileMetadata{ID: id, FileName: id + ".bin", Size: 1}
+	}
+	payload, _ := json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "S", Fingerprint: "fp-s", Port: DefaultPort, Protocol: "https"},
+		Files: files,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/localsend/v2/prepare-upload", bytes.NewReader(payload))
+	req.RemoteAddr = "192.0.2.20:50000"
+	rec := httptest.NewRecorder()
+	svc.handlePrepareUpload(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("too many files: got %d, want 400", rec.Code)
+	}
+
+	// Single file exceeding MaxFileSize rejected in prepare-upload with 413.
+	cfg := svc.configSnapshot()
+	cfg.MaxFileSize = 10
+	svc.UpdateConfig(cfg)
+	payload, _ = json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "S", Fingerprint: "fp-s", Port: DefaultPort, Protocol: "https"},
+		Files: map[string]FileMetadata{"1": {ID: "1", FileName: "big.bin", Size: 11}},
+	})
+	req = httptest.NewRequest(http.MethodPost, "/api/localsend/v2/prepare-upload", bytes.NewReader(payload))
+	req.RemoteAddr = "192.0.2.20:50000"
+	rec = httptest.NewRecorder()
+	svc.handlePrepareUpload(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize prepare: got %d, want 413", rec.Code)
+	}
+
+	// File prepared within limit, then MaxFileSize lowered before upload -> 413 and session released.
+	payload, _ = json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "S", Fingerprint: "fp-s", Port: DefaultPort, Protocol: "https"},
+		Files: map[string]FileMetadata{"1": {ID: "1", FileName: "mid.bin", Size: 8}},
+	})
+	req = httptest.NewRequest(http.MethodPost, "/api/localsend/v2/prepare-upload", bytes.NewReader(payload))
+	req.RemoteAddr = "192.0.2.20:50000"
+	rec = httptest.NewRecorder()
+	svc.handlePrepareUpload(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("prepare mid.bin: got %d, want 200", rec.Code)
+	}
+	var prep PrepareUploadResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &prep); err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxFileSize = 4
+	svc.UpdateConfig(cfg)
+	up := httptest.NewRequest(http.MethodPost, "/api/localsend/v2/upload?sessionId="+prep.SessionID+"&fileId=1&token="+prep.Files["1"], strings.NewReader("12345678"))
+	up.RemoteAddr = "192.0.2.20:50000"
+	rec = httptest.NewRecorder()
+	svc.handleUpload(rec, up)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize upload: got %d, want 413", rec.Code)
+	}
+	svc.sessionMu.Lock()
+	active := svc.activeSession
+	svc.sessionMu.Unlock()
+	if active != nil {
+		t.Fatal("expected active session to be released after oversize upload")
+	}
+}
+
+func TestUpsertPeerHardening(t *testing.T) {
+	svc, _ := newTestService(t, "Self", 54300, "", true, nil, nil)
+	ctx := t.Context()
+
+	httpsFP := strings.Repeat("A", 64)
+	longAlias := "A\x00\n\x1b" + strings.Repeat("桌", maxPeerFieldRunes+10)
+	longModel := "M\r\t\x7f" + strings.Repeat("x", maxPeerFieldRunes+10)
+	if !svc.upsertPeer(ctx, Peer{
+		Info: DeviceInfo{
+			Alias:       longAlias,
+			DeviceModel: longModel,
+			Fingerprint: httpsFP,
+			Port:        DefaultPort,
+			Protocol:    "https",
+		},
+		IP:       "192.0.2.5",
+		LastSeen: time.Now(),
+	}) {
+		t.Fatal("failed to insert https peer")
+	}
+	got := svc.Peers()[0]
+	if strings.ContainsAny(got.Info.Alias, "\x00\n\x1b") || utf8.RuneCountInString(got.Info.Alias) > maxPeerFieldRunes {
+		t.Fatalf("alias not sanitized/truncated: %q", got.Info.Alias)
+	}
+	if strings.ContainsAny(got.Info.DeviceModel, "\r\t\x7f") || utf8.RuneCountInString(got.Info.DeviceModel) > maxPeerFieldRunes {
+		t.Fatalf("deviceModel not sanitized/truncated: %q", got.Info.DeviceModel)
+	}
+
+	// HTTP must not overwrite an existing HTTPS entry with the same fingerprint.
+	if svc.upsertPeer(ctx, Peer{
+		Info: DeviceInfo{
+			Alias:       "EvilHTTP",
+			Fingerprint: strings.ToLower(httpsFP),
+			Port:        DefaultPort,
+			Protocol:    "http",
+		},
+		IP:       "192.0.2.6",
+		LastSeen: time.Now().Add(time.Minute),
+	}) {
+		t.Fatal("http peer overwrote existing https peer")
+	}
+	if svc.Peers()[0].Info.Protocol != "https" || svc.Peers()[0].IP != "192.0.2.5" {
+		t.Fatalf("https peer was modified: %+v", svc.Peers()[0])
+	}
+
+	// Fill up to maxPeers; adding one more should evict the oldest by LastSeen.
+	base := time.Now().Add(-time.Hour)
+	svc.mu.Lock()
+	svc.peers = make(map[string]Peer, maxPeers)
+	svc.mu.Unlock()
+	for i := 0; i < maxPeers; i++ {
+		if !svc.upsertPeer(ctx, Peer{
+			Info: DeviceInfo{
+				Alias:       fmt.Sprintf("p%03d", i),
+				Fingerprint: fmt.Sprintf("%064x", i+1),
+				Port:        DefaultPort,
+				Protocol:    "https",
+			},
+			IP:       "192.0.2.10",
+			LastSeen: base.Add(time.Duration(i) * time.Second),
+		}) {
+			t.Fatalf("insert peer %d failed", i)
+		}
+	}
+	newestFP := fmt.Sprintf("%064x", maxPeers+1)
+	if !svc.upsertPeer(ctx, Peer{
+		Info: DeviceInfo{
+			Alias:       "newest",
+			Fingerprint: newestFP,
+			Port:        DefaultPort,
+			Protocol:    "https",
+		},
+		IP:       "192.0.2.99",
+		LastSeen: base.Add(time.Hour),
+	}) {
+		t.Fatal("expected new peer to evict oldest when full")
+	}
+	peers := svc.Peers()
+	if len(peers) != maxPeers {
+		t.Fatalf("peer count = %d, want %d", len(peers), maxPeers)
+	}
+	svc.mu.RLock()
+	_, hasOldest := svc.peers[fmt.Sprintf("%064x", 1)]
+	_, hasNewest := svc.peers[newestFP]
+	svc.mu.RUnlock()
+	if hasOldest || !hasNewest {
+		t.Fatalf("eviction wrong: hasOldest=%v hasNewest=%v", hasOldest, hasNewest)
 	}
 }

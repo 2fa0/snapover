@@ -10,16 +10,30 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"golang.org/x/net/ipv4"
 )
+
+const (
+	maxPeers          = 128
+	maxPeerFieldRunes = 64
+)
+
+type pinFailure struct {
+	count int
+	at    time.Time
+}
 
 // Config holds the runtime LocalSend compatibility settings.
 type Config struct {
-	Alias      string
-	Port       int
-	PIN        string
-	RequirePIN bool
-	AllowText  bool
-	ReceiveDir string
+	Alias       string
+	Port        int
+	PIN         string
+	RequirePIN  bool
+	AllowText   bool
+	ReceiveDir  string
+	MaxFileSize int64
 }
 
 // Options wires dependencies for Service.
@@ -62,6 +76,15 @@ type Service struct {
 	sessionMu      sync.Mutex
 	pendingConfirm *IncomingRequest
 	activeSession  *uploadSession
+
+	pinMu          sync.Mutex
+	pinFailures    map[string]*pinFailure
+	pinGlobalFails pinFailure
+
+	multicastMu     sync.Mutex
+	multicastPC     *ipv4.PacketConn
+	multicastGroup  *net.UDPAddr
+	multicastJoined map[string]bool
 }
 
 // NewService creates a stopped LocalSend service.
@@ -81,6 +104,7 @@ func NewService(opts Options) *Service {
 		discoveryReplies: make(chan struct{}, 8),
 		cfg:              opts.Config,
 		peers:            make(map[string]Peer),
+		pinFailures:      make(map[string]*pinFailure),
 	}
 }
 
@@ -130,6 +154,7 @@ func (s *Service) Start(parent context.Context) error {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					s.rejoinMulticast()
 					s.prunePeers()
 				}
 			}
@@ -170,6 +195,11 @@ func (s *Service) Stop() {
 	}
 	s.pendingConfirm = nil
 	s.sessionMu.Unlock()
+
+	s.pinMu.Lock()
+	s.pinFailures = make(map[string]*pinFailure)
+	s.pinGlobalFails = pinFailure{}
+	s.pinMu.Unlock()
 
 	if s.onPeers != nil {
 		s.onPeers()
@@ -214,7 +244,10 @@ func (s *Service) Refresh() {
 	}
 	s.prunePeers()
 	if !s.disableMulticast {
-		go s.sendMulticast(true)
+		go func() {
+			s.rejoinMulticast()
+			s.sendMulticast(true)
+		}()
 	}
 }
 
@@ -255,7 +288,26 @@ func (s *Service) configSnapshot() Config {
 	return s.cfg
 }
 
+func sanitizePeerLabel(s string, maxRunes int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	n := 0
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		if n >= maxRunes {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func (s *Service) upsertPeer(ctx context.Context, peer Peer) bool {
+	peer.Info.Alias = sanitizePeerLabel(peer.Info.Alias, maxPeerFieldRunes)
+	peer.Info.DeviceModel = sanitizePeerLabel(peer.Info.DeviceModel, maxPeerFieldRunes)
 	s.mu.Lock()
 	if !s.running || ctx.Err() != nil || peer.Info.Port < 1 || peer.Info.Port > 65535 ||
 		(peer.Info.Protocol != "http" && peer.Info.Protocol != "https") {
@@ -264,15 +316,30 @@ func (s *Service) upsertPeer(ctx context.Context, peer Peer) bool {
 	}
 	if peer.Info.Protocol == "https" {
 		peer.Info.Fingerprint = normalizeFingerprint(peer.Info.Fingerprint)
-		if peer.Info.Fingerprint == "" || peer.Info.Fingerprint == s.fingerprint {
+	} else if norm := normalizeFingerprint(peer.Info.Fingerprint); norm != "" {
+		peer.Info.Fingerprint = norm
+	}
+	if peer.Info.Fingerprint == "" || peer.Info.Fingerprint == s.fingerprint {
+		s.mu.Unlock()
+		return false
+	}
+	if existing, known := s.peers[peer.Info.Fingerprint]; known {
+		if existing.Info.Protocol == "https" && peer.Info.Protocol == "http" {
 			s.mu.Unlock()
 			return false
 		}
-	}
-	if len(s.peers) >= 128 {
-		if _, known := s.peers[peer.Info.Fingerprint]; !known {
-			s.mu.Unlock()
-			return false
+	} else if len(s.peers) >= maxPeers {
+		var oldestKey string
+		var oldestSeen time.Time
+		first := true
+		for k, p := range s.peers {
+			if first || p.LastSeen.Before(oldestSeen) {
+				oldestKey, oldestSeen = k, p.LastSeen
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(s.peers, oldestKey)
 		}
 	}
 	s.peers[peer.Info.Fingerprint] = peer
