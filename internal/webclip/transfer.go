@@ -20,16 +20,26 @@ import (
 // A phone handle stays on the desktop. Never expose session cookies to the page.
 type Phone struct {
 	ID, Address, Pending string
+	PendingCount         int
 	Receive              bool
 }
 
-type Offer struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
-	path string
-	info os.FileInfo
+type OfferFile struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	path  string
+	info  os.FileInfo
 }
+
+type Offer struct {
+	ID    string      `json:"id"`
+	Name  string      `json:"name"`
+	Size  int64       `json:"size"`
+	Files []OfferFile `json:"files"`
+}
+
+const maxQueuedOffers = 8
 
 func (s *Service) Phones() []Phone {
 	s.mu.Lock()
@@ -38,8 +48,11 @@ func (s *Service) Phones() []Phone {
 	var result []Phone
 	for id, sess := range s.sessions {
 		p := Phone{ID: id, Receive: s.receive && !sess.readOnly, Address: sess.ip.String() + " · #" + strconv.FormatUint(sess.number, 10)}
-		if sess.offer != nil {
-			p.Pending = sess.offer.Name
+		if len(sess.offers) > 0 {
+			p.Pending = sess.offers[0].Name
+			for _, offer := range sess.offers {
+				p.PendingCount += len(offer.Files)
+			}
 		}
 		result = append(result, p)
 	}
@@ -47,16 +60,45 @@ func (s *Service) Phones() []Phone {
 	return result
 }
 
-// OfferFile binds the selection to the original scan, even if another phone
-// connects at the same address while the desktop file dialog is open.
+// OfferFile queues one file for a connected phone session.
 func (s *Service) OfferFile(phone, path string) error {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || s.opts.FileLimit == nil || info.Size() > s.opts.FileLimit() {
+	return s.OfferFiles(phone, []string{path})
+}
+
+// OfferFiles queues a batch of regular files for the original scan, even if
+// another phone connects at the same address while the file dialog is open.
+func (s *Service) OfferFiles(phone string, paths []string) error {
+	if len(paths) == 0 {
 		return errors.New("invalid file")
+	}
+	files := make([]OfferFile, 0, len(paths))
+	var total int64
+	for i, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
+			return errors.New("invalid file")
+		}
+		if info.Size() > (1<<63-1)-total {
+			return errors.New("file batch too large")
+		}
+		total += info.Size()
+		files = append(files, OfferFile{
+			Index: i,
+			Name:  filepath.Base(path),
+			Size:  info.Size(),
+			path:  path,
+			info:  info,
+		})
 	}
 	id, err := randomID()
 	if err != nil {
 		return err
+	}
+	offer := &Offer{
+		ID:    id,
+		Name:  files[0].Name,
+		Size:  total,
+		Files: files,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,8 +107,13 @@ func (s *Service) OfferFile(phone, path string) error {
 	if sess == nil {
 		return errTokenInvalid
 	}
+	if len(sess.offers) >= maxQueuedOffers {
+		copy(sess.offers, sess.offers[1:])
+		sess.offers[len(sess.offers)-1] = offer
+	} else {
+		sess.offers = append(sess.offers, offer)
+	}
 	s.notifyLocked()
-	sess.offer = &Offer{id, filepath.Base(path), info.Size(), path, info}
 	return nil
 }
 
@@ -113,7 +160,9 @@ func (s *Service) phoneState(r *http.Request) map[string]any {
 	if sess := s.sessions[s.sessionID(r)]; sess != nil {
 		data["receive"] = s.receive && !sess.readOnly && s.opts.Single == nil
 		data["phone"] = sess.number
-		data["offer"] = sess.offer
+		if len(sess.offers) > 0 {
+			data["offers"] = sess.offers
+		}
 		if sess.download != nil {
 			data["download"] = *sess.download
 		}
@@ -134,10 +183,18 @@ func (s *Service) dismiss(w http.ResponseWriter, r *http.Request) {
 	if !mutation(w, r) {
 		return
 	}
+	id := r.PathValue("id")
 	s.mu.Lock()
-	if sess := s.sessions[s.sessionID(r)]; sess != nil && sess.offer != nil && sess.offer.ID == r.PathValue("id") {
-		sess.offer = nil
-		s.notifyLocked()
+	if sess := s.sessions[s.sessionID(r)]; sess != nil {
+		for i, offer := range sess.offers {
+			if offer.ID == id {
+				copy(sess.offers[i:], sess.offers[i+1:])
+				sess.offers[len(sess.offers)-1] = nil
+				sess.offers = sess.offers[:len(sess.offers)-1]
+				s.notifyLocked()
+				break
+			}
+		}
 	}
 	s.mu.Unlock()
 	if s.onSessions != nil {
@@ -146,18 +203,81 @@ func (s *Service) dismiss(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) serveOffer(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	var offer *Offer
-	if sess := s.sessions[s.sessionID(r)]; sess != nil {
-		offer = sess.offer
+func (s *Service) findOfferLocked(sessionID, offerID string) *Offer {
+	sess := s.sessions[sessionID]
+	if sess == nil {
+		return nil
 	}
+	for _, offer := range sess.offers {
+		if offer.ID == offerID {
+			return offer
+		}
+	}
+	return nil
+}
+
+func (s *Service) serveOffer(w http.ResponseWriter, r *http.Request) {
+	index := 0
+	if raw := r.PathValue("index"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid index"})
+			return
+		}
+		index = parsed
+	}
+	s.mu.Lock()
+	offer := s.findOfferLocked(s.sessionID(r), r.PathValue("id"))
 	s.mu.Unlock()
-	if offer == nil || offer.ID != r.PathValue("id") {
+	if offer == nil || index >= len(offer.Files) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	serveRegular(w, r, File{Name: offer.Name, Path: offer.path}, offer.info)
+	file := offer.Files[index]
+	serveRegular(w, r, File{Name: file.Name, Path: file.path}, file.info)
+}
+
+func (s *Service) archiveOffer(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	offer := s.findOfferLocked(s.sessionID(r), r.PathValue("id"))
+	s.mu.Unlock()
+	if offer == nil || len(offer.Files) < 2 {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	paths := make([]string, 0, len(offer.Files))
+	for _, file := range offer.Files {
+		before, err := os.Lstat(file.path)
+		if err != nil || !before.Mode().IsRegular() || !os.SameFile(before, file.info) || before.Size() != file.info.Size() || !before.ModTime().Equal(file.info.ModTime()) {
+			writeSourceError(w, os.ErrNotExist)
+			return
+		}
+		paths = append(paths, file.path)
+	}
+	select {
+	case s.archive <- struct{}{}:
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	if err := checkArchiveTempSpace(os.TempDir()); err != nil {
+		<-s.archive
+		w.WriteHeader(http.StatusInsufficientStorage)
+		return
+	}
+	path, err := filetransfer.PackBundle(r.Context(), paths, offer.Size, func() error {
+		if !s.allowed(r, false) {
+			return context.Canceled
+		}
+		return nil
+	})
+	<-s.archive
+	if err != nil {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		return
+	}
+	defer os.Remove(path)
+	serveRegular(w, r, File{Name: "Snapover.zip", Path: path}, nil)
 }
 
 func (s *Service) allowed(r *http.Request, receive bool) bool {
@@ -297,16 +417,13 @@ func (s *Service) receiveUpload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+const minArchiveFreeBytes = 64 << 20
+
+var errInsufficientTempSpace = errors.New("temporary disk space low")
+
 func (s *Service) archiveFiles(w http.ResponseWriter, r *http.Request) {
 	if s.opts.ArchivePaths == nil || s.opts.FileLimit == nil {
 		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	select {
-	case s.archive <- struct{}{}:
-		defer func() { <-s.archive }()
-	default:
-		w.WriteHeader(http.StatusTooManyRequests)
 		return
 	}
 	paths, err := s.opts.ArchivePaths(r.PathValue("id"))
@@ -328,12 +445,25 @@ func (s *Service) archiveFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		paths = selected
 	}
+	select {
+	case s.archive <- struct{}{}:
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	// Hold the archive slot only while packing so streaming downloads do not block other requests.
+	if err := checkArchiveTempSpace(os.TempDir()); err != nil {
+		<-s.archive
+		w.WriteHeader(http.StatusInsufficientStorage)
+		return
+	}
 	path, err := filetransfer.PackBundle(r.Context(), paths, s.opts.FileLimit(), func() error {
 		if !s.allowed(r, false) {
 			return context.Canceled
 		}
 		return nil
 	})
+	<-s.archive
 	if err != nil {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		return
@@ -358,6 +488,25 @@ type downloadWriter struct {
 	req     *http.Request
 	p       *progress
 	status  int
+}
+
+func (d *downloadWriter) Unwrap() http.ResponseWriter { return d.ResponseWriter }
+
+// interruptWrite sets an immediate write deadline when ctx is canceled and
+// waits for the callback to finish before the handler returns so Keep-Alive
+// connections cannot observe a late deadline.
+func interruptWrite(w http.ResponseWriter, ctx context.Context) func() {
+	controller := http.NewResponseController(w)
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = controller.SetWriteDeadline(time.Now())
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
 }
 
 func (d *downloadWriter) WriteHeader(code int) {
@@ -416,6 +565,7 @@ func (s *Service) download(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("transfer")
 		if id == "" || len(id) > 64 || r.Method != http.MethodGet {
+			defer interruptWrite(w, r.Context())()
 			next(&downloadWriter{ResponseWriter: w, service: s, req: r}, r)
 			return
 		}
@@ -433,10 +583,10 @@ func (s *Service) download(next http.HandlerFunc) http.HandlerFunc {
 			sess.download = p
 		}
 		s.mu.Unlock()
+		defer interruptWrite(w, ctx)()
 		d := &downloadWriter{ResponseWriter: w, service: s, req: r, p: p}
 		next(d, r)
 		s.mu.Lock()
-		s.notifyLocked()
 		p.cancel = nil
 		p.State = "failed"
 		if ctx.Err() != nil {
@@ -444,6 +594,7 @@ func (s *Service) download(next http.HandlerFunc) http.HandlerFunc {
 		} else if (d.status == http.StatusOK || d.status == http.StatusPartialContent) && p.Total == p.Sent {
 			p.State = "sent"
 		}
+		s.notifyLocked()
 		s.mu.Unlock()
 	}
 }

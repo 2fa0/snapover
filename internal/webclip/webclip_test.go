@@ -116,6 +116,7 @@ func serve(service *Service, req *http.Request) *httptest.ResponseRecorder {
 
 func get(service *Service, target, remote string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Host = "192.168.1.5:53350"
 	req.RemoteAddr = net.JoinHostPort(remote, "50000")
 	return serve(service, req)
 }
@@ -124,6 +125,9 @@ func get(service *Service, target, remote string) *httptest.ResponseRecorder {
 func redeemCode(service *Service, code, remote string) *httptest.ResponseRecorder {
 	body := strings.NewReader(`{"t":"` + code + `"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/session", body)
+	req.Host = "192.168.1.5:53350"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Snapover", "1")
 	req.RemoteAddr = net.JoinHostPort(remote, "50000")
 	return serve(service, req)
 }
@@ -147,6 +151,7 @@ func redeem(t *testing.T, service *Service, remote string) *http.Cookie {
 func authed(t *testing.T, service *Service, cookie *http.Cookie, target, remote string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Host = "192.168.1.5:53350"
 	req.RemoteAddr = net.JoinHostPort(remote, "50000")
 	req.AddCookie(cookie)
 	return serve(service, req)
@@ -187,6 +192,7 @@ func TestUnknownPathAndMethod(t *testing.T) {
 		t.Fatalf("unknown path status = %d", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/items", nil)
+	req.Host = "192.168.1.5:53350"
 	req.RemoteAddr = "192.168.1.20:50000"
 	if rec := serve(service, req); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("wrong method status = %d", rec.Code)
@@ -557,6 +563,7 @@ func TestRefreshRevokeAndRescan(t *testing.T) {
 func TestRejectOtherLocalInterface(t *testing.T) {
 	s := testService(t, &fakeSource{})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "192.168.1.5:53350"
 	req.RemoteAddr = "192.168.1.20:1234"
 	ctx := context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("100.64.0.1")})
 	if rec := serve(s, req.WithContext(ctx)); rec.Code != http.StatusForbidden {
@@ -601,5 +608,83 @@ func TestPollingDoesNotRenewSession(t *testing.T) {
 	now = now.Add(time.Second)
 	if rec := authed(t, s, cookie, "/api/items", remote); rec.Code != 401 {
 		t.Fatal(rec.Code)
+	}
+}
+
+func TestSessionRejectsMissingHeaderOrContentType(t *testing.T) {
+	s := testService(t, &fakeSource{})
+	token := s.IssueToken()
+	send := func(header, origin, contentType string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/session", strings.NewReader(`{"t":"`+token+`"}`))
+		req.Host = "192.168.1.5:53350"
+		req.RemoteAddr = "192.168.1.20:50000"
+		if header != "" {
+			req.Header.Set("X-Snapover", header)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		return serve(s, req).Code
+	}
+	if code := send("", "", "application/json"); code != http.StatusForbidden {
+		t.Fatalf("missing X-Snapover status = %d, want 403", code)
+	}
+	if code := send("1", "http://evil.example", "application/json"); code != http.StatusForbidden {
+		t.Fatalf("mismatched Origin status = %d, want 403", code)
+	}
+	if code := send("1", "", "text/plain"); code != http.StatusUnsupportedMediaType {
+		t.Fatalf("wrong Content-Type status = %d, want 415", code)
+	}
+	if code := send("1", "http://192.168.1.5:53350", "application/json; charset=utf-8"); code != http.StatusNoContent {
+		t.Fatalf("valid session status = %d, want 204", code)
+	}
+}
+
+func TestHostHeaderRejectsDomains(t *testing.T) {
+	s := testService(t, &fakeSource{})
+	check := func(host, remote string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Host = host
+		req.RemoteAddr = net.JoinHostPort(remote, "50000")
+		if got := serve(s, req).Code; got != want {
+			t.Fatalf("host=%q remote=%q got %d want %d", host, remote, got, want)
+		}
+	}
+	check("evil.example", "192.168.1.20", http.StatusForbidden)
+	check("evil.example:53350", "127.0.0.1", http.StatusForbidden)
+	check("10.0.0.5:53350", "192.168.1.20", http.StatusForbidden)
+	check("127.0.0.1:53350", "192.168.1.20", http.StatusForbidden)
+	check("192.168.1.5:53350", "192.168.1.20", http.StatusOK)
+	check("127.0.0.1:53350", "127.0.0.1", http.StatusOK)
+
+	// With LocalAddrContextKey set, a LAN connection must match the local interface IP.
+	lanReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	lanReq.Host = "127.0.0.1:53350"
+	lanReq.RemoteAddr = "192.168.1.20:50000"
+	lanCtx := context.WithValue(lanReq.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.1.5")})
+	if got := serve(s, lanReq.WithContext(lanCtx)).Code; got != http.StatusForbidden {
+		t.Fatalf("lan local addr with loopback host got %d want 403", got)
+	}
+}
+
+func TestImageConcurrencyBounded(t *testing.T) {
+	s := testService(t, &fakeSource{image: map[string][]byte{"a": []byte("png")}, thumb: map[string][]byte{"a": []byte("png")}})
+	cookie := redeem(t, s, "192.168.1.20")
+	for i := 0; i < cap(s.imageBusy); i++ {
+		s.imageBusy <- struct{}{}
+	}
+	if rec := authed(t, s, cookie, "/api/image/a", "192.168.1.20"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("image over limit status = %d, want 429", rec.Code)
+	}
+	if rec := authed(t, s, cookie, "/api/thumb/a", "192.168.1.20"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("thumb over limit status = %d, want 429", rec.Code)
+	}
+	<-s.imageBusy
+	if rec := authed(t, s, cookie, "/api/image/a", "192.168.1.20"); rec.Code != http.StatusOK {
+		t.Fatalf("image with free slot status = %d, want 200", rec.Code)
 	}
 }

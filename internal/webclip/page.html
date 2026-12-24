@@ -154,6 +154,7 @@ button[aria-pressed=true] { background: var(--badge); color: var(--text); font-w
 nav button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
 #filters { display:flex; margin-bottom: 12px; }
 #tools, #offer { margin: 0 16px 12px; }
+#offer { display: flex; flex-direction: column; gap: 10px; }
 input[type=search], textarea { background: var(--card); font-size: 16px; margin: 0 0 8px; }
 progress { width:100%; accent-color:var(--accent); }
 #viewer { width: 100vw; max-width:100%; max-height:100%; height:100%; border:0; border-radius:0; padding:0; background:#111; color:white; }
@@ -175,7 +176,7 @@ progress { width:100%; accent-color:var(--accent); }
   <button class="ghost" id="refresh" type="button"></button>
 </header>
 <div class="banner" id="banner" hidden></div>
-<aside class="card" id="offer" hidden></aside>
+<aside id="offer" hidden></aside>
 <section id="history">
   <div id="tools" hidden><input type="search" id="query"><div id="filters"></div></div>
   <main id="list" aria-live="polite"></main>
@@ -857,22 +858,54 @@ progress { width:100%; accent-color:var(--accent); }
     byId("phone").textContent = !single && data.phone ? "#" + data.phone : "";
     byId("locked").hidden = !!data.receive;
     byId("composer").hidden = !data.receive;
-    const file = data.offer;
-    offer.hidden = !file;
-    if (!file) {
+    const list = Array.isArray(data.offers) ? data.offers : (data.offer ? [data.offer] : []);
+    const key = list.map(f => f.id).join(",");
+    offer.hidden = !list.length;
+    if (!list.length) {
       offer.replaceChildren();
-      offer.dataset.id = "";
-    } else if (offer.dataset.id !== file.id) {
-      offer.dataset.id = file.id;
-      const row = el("div", "row");
-      const link = el("a", "primary", T.download);
-      link.href = "/api/offer/" + file.id;
-      link.download = file.name;
-      trackDownload(link, file.name);
-      row.append(link);
-      button(row, EN ? "Dismiss" : "移除", () => post("/api/dismiss/" + file.id));
-      offer.replaceChildren(el("span", "hint", EN ? "From computer" : "电脑发来的文件"),
-        el("div", "text", file.name + " · " + sizeLabel(file.size)), row);
+      offer.dataset.ids = "";
+    } else if (offer.dataset.ids !== key) {
+      offer.dataset.ids = key;
+      const cards = list.map(file => {
+        const card = el("div", "card");
+        card.append(el("span", "hint", EN ? "From computer" : "电脑发来的文件"));
+        const files = Array.isArray(file.files) && file.files.length ? file.files : [{ index: 0, name: file.name, size: file.size }];
+        if (files.length === 1) {
+          const singleFile = files[0];
+          card.append(el("div", "text", singleFile.name + " · " + sizeLabel(singleFile.size)));
+          const row = el("div", "row");
+          const link = el("a", "primary", T.download);
+          link.href = "/api/offer/" + encodeURIComponent(file.id);
+          link.download = singleFile.name;
+          trackDownload(link, singleFile.name);
+          row.append(link);
+          button(row, EN ? "Dismiss" : "移除", () => post("/api/dismiss/" + encodeURIComponent(file.id)));
+          card.append(row);
+        } else {
+          card.append(el("div", "text", (EN ? files.length + " files" : files.length + " 个文件") + " · " + sizeLabel(file.size)));
+          const ul = el("ul", "files");
+          files.forEach(entry => {
+            const li = el("li");
+            const link = el("a", "", entry.name);
+            link.href = "/api/offer/" + encodeURIComponent(file.id) + "/" + entry.index;
+            link.download = entry.name;
+            trackDownload(link, entry.name);
+            li.append(link, el("span", "", sizeLabel(entry.size)));
+            ul.append(li);
+          });
+          card.append(ul);
+          const row = el("div", "row");
+          const zip = el("a", "primary", T.zip);
+          zip.href = "/api/offer/" + encodeURIComponent(file.id) + "/archive";
+          zip.download = "Snapover.zip";
+          trackDownload(zip, "Snapover.zip");
+          row.append(zip);
+          button(row, EN ? "Dismiss" : "移除", () => post("/api/dismiss/" + encodeURIComponent(file.id)));
+          card.append(row);
+        }
+        return card;
+      });
+      offer.replaceChildren(...cards);
     }
     const d = data.download, active = activeDownload;
     if (!active || !data.items) return;
@@ -958,7 +991,7 @@ progress { width:100%; accent-color:var(--accent); }
     history.replaceState(null, "", window.location.pathname);
     fetch("/api/session", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Snapover": "1" },
       body: JSON.stringify({ t: token })
     }).then(function (res) {
       loading = false;

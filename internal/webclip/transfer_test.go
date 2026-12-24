@@ -32,6 +32,7 @@ func TestUploadPermissionsAndResults(t *testing.T) {
 	send := func(kind, name, body string, header bool, want int) {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/api/send/"+kind, strings.NewReader(body))
+		r.Host = "192.168.1.5:53350"
 		r.RemoteAddr = phoneIP + ":50000"
 		r.AddCookie(cookie)
 		if header {
@@ -88,6 +89,7 @@ func TestUploadRevocationDuringRead(t *testing.T) {
 	s.opts.FileLimit = func() int64 { return 5 }
 	s.SetReceive(true)
 	r := httptest.NewRequest("POST", "/api/send/file", revokeReader{strings.NewReader("abc"), s.RevokeAll})
+	r.Host = "192.168.1.5:53350"
 	r.ContentLength = 3
 	r.AddCookie(redeem(t, s, phoneIP))
 	r.RemoteAddr = phoneIP + ":50000"
@@ -115,7 +117,7 @@ func TestPhoneOfferAndArchive(t *testing.T) {
 	if err := s.OfferFile(cookie.Value, path); err != nil {
 		t.Fatal(err)
 	}
-	target := "/api/offer/" + s.sessions[cookie.Value].offer.ID
+	target := "/api/offer/" + s.sessions[cookie.Value].offers[0].ID
 	get := func(c *http.Cookie, path string) *httptest.ResponseRecorder { return authed(t, s, c, path, phoneIP) }
 	if get(second, target).Code != 404 || strings.Contains(get(second, "/api/items").Body.String(), "a.txt") {
 		t.Fatal("offer leaked")
@@ -154,6 +156,70 @@ func TestPhoneOfferAndArchive(t *testing.T) {
 	}
 }
 
+func TestPhoneOfferQueueAndBatch(t *testing.T) {
+	s := testService(t, &fakeSource{})
+	// Explicit offers must not be blocked by the clipboard sync limit.
+	s.opts.FileLimit = func() int64 { return 2 }
+	cookie := redeem(t, s, phoneIP)
+	other := redeem(t, s, phoneIP)
+	dir := t.TempDir()
+	first := filepath.Join(dir, "one.txt")
+	second := filepath.Join(dir, "two.txt")
+	third := filepath.Join(dir, "three.txt")
+	for path, body := range map[string]string{first: "first", second: "second", third: "third"} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.OfferFile(cookie.Value, first); err != nil {
+		t.Fatalf("single offer above clipboard limit failed: %v", err)
+	}
+	if err := s.OfferFiles(cookie.Value, []string{second, third}); err != nil {
+		t.Fatalf("batch offer failed: %v", err)
+	}
+	phones := s.Phones()
+	var mine *Phone
+	for i := range phones {
+		if phones[i].ID == cookie.Value {
+			mine = &phones[i]
+		}
+	}
+	if mine == nil || mine.Pending != "one.txt" || mine.PendingCount != 3 {
+		t.Fatalf("unexpected phone summary: %+v", mine)
+	}
+
+	firstID := s.sessions[cookie.Value].offers[0].ID
+	batchID := s.sessions[cookie.Value].offers[1].ID
+	get := func(c *http.Cookie, path string) *httptest.ResponseRecorder { return authed(t, s, c, path, phoneIP) }
+	if get(other, "/api/offer/"+batchID+"/0").Code != 404 || get(other, "/api/offer/"+batchID+"/archive").Code != 404 {
+		t.Fatal("batch offer leaked to another session")
+	}
+	if rec := get(cookie, "/api/offer/"+batchID+"/1"); rec.Code != 200 || rec.Body.String() != "third" {
+		t.Fatalf("batch item = %d %q", rec.Code, rec.Body.String())
+	}
+	rec := get(cookie, "/api/offer/"+batchID+"/archive")
+	if rec.Code != 200 {
+		t.Fatalf("batch archive status = %d", rec.Code)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil || len(zr.File) != 2 {
+		t.Fatalf("batch archive = %v (files=%d)", err, len(zr.File))
+	}
+
+	// Dismissing the first offer leaves the queued batch intact.
+	req := httptest.NewRequest(http.MethodPost, "/api/dismiss/"+firstID, nil)
+	req.Host = "192.168.1.5:53350"
+	req.RemoteAddr = phoneIP + ":50000"
+	req.Header.Set("X-Snapover", "1")
+	req.AddCookie(cookie)
+	if serve(s, req).Code != http.StatusNoContent {
+		t.Fatal("dismiss failed")
+	}
+	if len(s.sessions[cookie.Value].offers) != 1 || s.sessions[cookie.Value].offers[0].ID != batchID {
+		t.Fatalf("unexpected remaining offers: %+v", s.sessions[cookie.Value].offers)
+	}
+}
+
 func TestEventStreamAndCancel(t *testing.T) {
 	s := testService(t, &fakeSource{})
 	cookie := redeem(t, s, phoneIP)
@@ -163,6 +229,7 @@ func TestEventStreamAndCancel(t *testing.T) {
 	defer cancel()
 	s.sessions[cookie.Value].download = &progress{ID: "one", cancel: cancel}
 	req := httptest.NewRequest("POST", "/api/cancel/one", nil)
+	req.Host = "192.168.1.5:53350"
 	req.AddCookie(cookie)
 	req.RemoteAddr = phoneIP + ":50000"
 	req.Header.Set("X-Snapover", "1")
@@ -214,6 +281,7 @@ func TestSinglePickupIsolation(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest("POST", "/api/send/text", strings.NewReader("test"))
+	req.Host = "192.168.1.5:53350"
 	req.Header.Set("X-Snapover", "1")
 	req.RemoteAddr = phoneIP + ":50000"
 	req.AddCookie(cookie)
@@ -229,6 +297,7 @@ func TestPhonePermissionsIndependent(t *testing.T) {
 	a, b := redeem(t, s, phoneIP), redeem(t, s, phoneIP)
 	send := func(cookie *http.Cookie) int {
 		req := httptest.NewRequest("POST", "/api/send/text", strings.NewReader("test"))
+		req.Host = "192.168.1.5:53350"
 		req.Header.Set("X-Snapover", "1")
 		req.RemoteAddr = phoneIP + ":50000"
 		req.AddCookie(cookie)
@@ -289,7 +358,13 @@ func TestPickupListenerEndsWithWindowContext(t *testing.T) {
 	token := s.IssueToken()
 	redeem := func(want int) *http.Cookie {
 		t.Helper()
-		res, err := client.Post(base+"/api/session", "application/json", strings.NewReader(`{"t":"`+token+`"}`))
+		req, err := http.NewRequest("POST", base+"/api/session", strings.NewReader(`{"t":"`+token+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Snapover", "1")
+		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,6 +419,7 @@ func TestDownloadRevocationWithoutProgress(t *testing.T) {
 		s := testService(t, &fakeSource{image: map[string][]byte{"one": data}})
 		cookie := redeem(t, s, phoneIP)
 		r := httptest.NewRequest("GET", path, nil)
+		r.Host = "192.168.1.5:53350"
 		r.AddCookie(cookie)
 		r.RemoteAddr = phoneIP + ":50000"
 		w := disconnectWriter{httptest.NewRecorder(), func() { s.Disconnect(cookie.Value) }}
@@ -414,6 +490,7 @@ func TestUploadRefreshesIdleDeadlineAndInterruptsRead(t *testing.T) {
 	reader, writer := io.Pipe()
 	defer writer.Close()
 	r := httptest.NewRequest("POST", "/api/send/text", reader)
+	r.Host = "192.168.1.5:53350"
 	r.ContentLength = 2
 	r.RemoteAddr = phoneIP + ":50000"
 	r.AddCookie(cookie)
@@ -449,5 +526,98 @@ func TestUploadRefreshesIdleDeadlineAndInterruptsRead(t *testing.T) {
 	<-done
 	if len(s.busy) != 0 || w.Code == 204 {
 		t.Fatal("revoked upload accepted or slot retained")
+	}
+}
+
+type writeDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadlines chan time.Time
+	onWrite   func()
+}
+
+func (w writeDeadlineWriter) SetWriteDeadline(d time.Time) error {
+	w.deadlines <- d
+	return nil
+}
+
+func (w writeDeadlineWriter) Write(p []byte) (int, error) {
+	if w.onWrite != nil {
+		w.onWrite()
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestDownloadCancelSetsWriteDeadline(t *testing.T) {
+	s := testService(t, &fakeSource{image: map[string][]byte{"one": bytes.Repeat([]byte("z"), 128<<10)}})
+	cookie := redeem(t, s, phoneIP)
+	r := httptest.NewRequest("GET", "/api/image/one?transfer=dl1", nil)
+	r.Host = "192.168.1.5:53350"
+	r.RemoteAddr = phoneIP + ":50000"
+	r.AddCookie(cookie)
+	deadlines := make(chan time.Time, 2)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once bool
+	w := writeDeadlineWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		deadlines:        deadlines,
+		onWrite: func() {
+			if !once {
+				once = true
+				close(started)
+				<-release
+			}
+		},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.handler().ServeHTTP(w, r)
+	}()
+	<-started
+	s.Disconnect(cookie.Value)
+	select {
+	case d := <-deadlines:
+		if d.After(time.Now()) {
+			t.Fatal("expected immediate write deadline on cancel")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing write deadline on cancel")
+	}
+	close(release)
+	<-done
+}
+
+func TestArchiveReleasesSlotBeforeStreaming(t *testing.T) {
+	s := testService(t, &fakeSource{})
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.opts.ArchivePaths = func(string) ([]string, error) { return []string{file}, nil }
+	s.opts.FileLimit = func() int64 { return 1024 }
+	cookie := redeem(t, s, phoneIP)
+	r := httptest.NewRequest("GET", "/api/archive/item", nil)
+	r.Host = "192.168.1.5:53350"
+	r.RemoteAddr = phoneIP + ":50000"
+	r.AddCookie(cookie)
+	slotDuringWrite := make(chan int, 1)
+	w := writeDeadlineWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		deadlines:        make(chan time.Time, 2),
+		onWrite: func() {
+			select {
+			case slotDuringWrite <- len(s.archive):
+			default:
+			}
+		},
+	}
+	s.handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("archive status = %d", w.Code)
+	}
+	if got := <-slotDuringWrite; got != 0 {
+		t.Fatalf("archive slot still held during streaming: %d", got)
 	}
 }

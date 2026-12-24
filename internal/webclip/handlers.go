@@ -48,6 +48,8 @@ func (s *Service) handler() http.Handler {
 	if s.opts.Single == nil {
 		mux.HandleFunc("POST /api/send/{kind}", s.auth(s.receiveUpload))
 		mux.HandleFunc("GET /api/offer/{id}", s.auth(s.download(s.serveOffer)))
+		mux.HandleFunc("GET /api/offer/{id}/archive", s.auth(s.download(s.archiveOffer)))
+		mux.HandleFunc("GET /api/offer/{id}/{index}", s.auth(s.download(s.serveOffer)))
 		mux.HandleFunc("POST /api/dismiss/{id}", s.auth(s.dismiss))
 		mux.HandleFunc("GET /api/events", s.auth(s.events))
 	}
@@ -62,8 +64,8 @@ func (s *Service) handler() http.Handler {
 	return s.lanOnly(s.secure(mux))
 }
 
-// lanOnly drops requests that did not arrive over a physical LAN subnet. The
-// listener is bound to every interface, so this check is the actual boundary.
+// lanOnly drops requests that did not arrive over a physical LAN subnet and
+// rejects non-IP or foreign Host headers to prevent DNS rebinding.
 func (s *Service) lanOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := remoteIP(r)
@@ -71,12 +73,36 @@ func (s *Service) lanOnly(next http.Handler) http.Handler {
 		if addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok {
 			local = addr.IP
 		}
-		if !s.physical(ip, local) {
+		if !s.physical(ip, local) || !s.validHost(r.Host, ip, local) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Service) validHost(hostport string, remote, local net.IP) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return remote != nil && remote.IsLoopback() && (local == nil || local.IsLoopback())
+	}
+	if local != nil {
+		return ip.Equal(local)
+	}
+	for _, addr := range s.addrs() {
+		if !addr.Virtual && addr.IP != nil && addr.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // secure sets headers that keep the page and its data to itself.
@@ -123,6 +149,13 @@ func (s *Service) handlePage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
+	if !mutation(w, r) {
+		return
+	}
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "invalid content type"})
+		return
+	}
 	var body struct {
 		Token string `json:"t"`
 	}
@@ -182,7 +215,21 @@ func (s *Service) handleText(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
+func (s *Service) acquireImageSlot(w http.ResponseWriter) bool {
+	select {
+	case s.imageBusy <- struct{}{}:
+		return true
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return false
+	}
+}
+
 func (s *Service) handleThumb(w http.ResponseWriter, r *http.Request) {
+	if !s.acquireImageSlot(w) {
+		return
+	}
+	defer func() { <-s.imageBusy }()
 	id := r.PathValue("id")
 	data, err := s.source.Thumb(id)
 	if err != nil || len(data) == 0 {
@@ -193,10 +240,15 @@ func (s *Service) handleThumb(w http.ResponseWriter, r *http.Request) {
 		writeSourceError(w, err)
 		return
 	}
+	defer interruptWrite(w, r.Context())()
 	writePNG(&downloadWriter{ResponseWriter: w, service: s, req: r}, data, "")
 }
 
 func (s *Service) handleImage(w http.ResponseWriter, r *http.Request) {
+	if !s.acquireImageSlot(w) {
+		return
+	}
+	defer func() { <-s.imageBusy }()
 	data, err := s.source.Image(r.PathValue("id"))
 	if err != nil || len(data) == 0 {
 		writeSourceError(w, err)

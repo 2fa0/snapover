@@ -5,6 +5,7 @@ package webclip
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -37,6 +38,8 @@ const (
 	// failLimit blocks one address that keeps guessing codes.
 	failLimit  = 5
 	failWindow = time.Minute
+
+	maxConcurrentImages = 8
 
 	cookieName = "snapover_web"
 )
@@ -112,7 +115,7 @@ type session struct {
 	uploads  map[context.Context]context.CancelFunc
 	readOnly bool
 	number   uint64
-	offer    *Offer
+	offers   []*Offer
 	download *progress
 	ip       net.IP
 	lastSeen time.Time
@@ -133,6 +136,7 @@ type Service struct {
 	receive    bool
 	busy       chan struct{}
 	archive    chan struct{}
+	imageBusy  chan struct{}
 	source     Source
 	log        *slog.Logger
 	lang       func() string
@@ -158,6 +162,7 @@ func New(opts Options) *Service {
 		watchers:   make(chan struct{}, 2*maxSessions),
 		busy:       make(chan struct{}, 2),
 		archive:    make(chan struct{}, 1),
+		imageBusy:  make(chan struct{}, maxConcurrentImages),
 		source:     opts.Source,
 		log:        opts.Log,
 		lang:       opts.Lang,
@@ -434,8 +439,15 @@ func (s *Service) redeem(code string, ip net.IP, previous string) (string, error
 	if entry, ok := s.failures[ip.String()]; ok && entry.count >= failLimit {
 		return "", errThrottled
 	}
-	entry, ok := s.tokens[code]
-	if !ok || !entry.expires.After(now) {
+	var matchedKey string
+	var matched token
+	for key, entry := range s.tokens {
+		if subtle.ConstantTimeCompare([]byte(key), []byte(code)) == 1 {
+			matchedKey = key
+			matched = entry
+		}
+	}
+	if matchedKey == "" || !matched.expires.After(now) {
 		failure := s.failures[ip.String()]
 		if failure == nil {
 			failure = &failures{}
@@ -445,7 +457,7 @@ func (s *Service) redeem(code string, ip net.IP, previous string) (string, error
 		failure.at = now
 		return "", errTokenInvalid
 	}
-	delete(s.tokens, code)
+	delete(s.tokens, matchedKey)
 	if old := s.sessions[previous]; old != nil && old.ip.Equal(ip) {
 		s.dropSessionLocked(previous)
 	}
