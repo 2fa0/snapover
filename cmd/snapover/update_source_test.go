@@ -194,6 +194,18 @@ func TestStallGuardLeavesSlowDownloads(t *testing.T) {
 	}
 }
 
+func TestUpdateGetRefusesHTTPDowngradeRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.invalid/update.zip", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	_, err := updateGet(context.Background(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("updateGet() err = %v, want HTTPS refusal", err)
+	}
+}
+
 // TestStaleUpdateDirsOnlyClearsLeftovers keeps the cleanup away from what an
 // update is using, from what the updater renamed aside, and from anything that
 // is not an update's.
@@ -210,17 +222,22 @@ func TestStaleUpdateDirsOnlyClearsLeftovers(t *testing.T) {
 		}
 	}
 	mkdir(".Snapover.app.update-1234", old) // a download that was killed
-	mkdir(".Snapover.update-5678", old)     // the same on Windows
-	mkdir(".mygo-update-9012", old)         // a probe that was killed
+	mkdir(".OtherApp.app.update-1234", old) // another app's work dir
+	mkdir(".Snapover.update-5678", old)     // the same on Windows (different target name)
+	mkdir(".mygo-update-9012", old)         // an empty probe that was killed
+	mkdir(".mygo-update-nonempty", old)     // must not be wiped blindly
+	if err := os.WriteFile(filepath.Join(dir, ".mygo-update-nonempty", "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	mkdir(".Snapover.app.update-9999", time.Now())
 	mkdir(".Snapover.app.old-4321", old) // the updater's to remove
 	mkdir("resources", old)
 
 	var names []string
-	for _, path := range staleUpdateDirs(dir, time.Now(), updateLeftoverAge) {
+	for _, path := range staleUpdateDirs(dir, "Snapover.app", time.Now(), updateLeftoverAge) {
 		names = append(names, filepath.Base(path))
 	}
-	want := ".Snapover.app.update-1234,.Snapover.update-5678,.mygo-update-9012"
+	want := ".Snapover.app.update-1234,.mygo-update-9012"
 	if strings.Join(names, ",") != want {
 		t.Fatalf("staleUpdateDirs() = %v, want %s", names, want)
 	}
@@ -240,5 +257,16 @@ func TestAppDirIsBesideTheApp(t *testing.T) {
 		if got := appDirOf(tc.exe, tc.goos); got != tc.want {
 			t.Fatalf("appDirOf(%q, %s) = %q, want %q", tc.exe, tc.goos, got, tc.want)
 		}
+	}
+}
+
+func TestUpdateSourceBlockedRefusesOpen(t *testing.T) {
+	src := &updateSource{
+		blocked: func() bool { return true },
+	}
+	rc, err := src.Open(context.Background(), "https://example.invalid/update.zip")
+	if err == nil {
+		rc.Close()
+		t.Fatal("Open() succeeded while standalone blocked() is true")
 	}
 }

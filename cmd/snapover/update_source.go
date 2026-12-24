@@ -49,14 +49,26 @@ func updateFeed() string {
 // place of the updater's own requests (mygo.Updater.SetSource). What it
 // fetches is still the updater's to verify: an update that is not signed with
 // the app's key is not installed, wherever the bytes came from.
-type updateSource struct{ feed string }
+type updateSource struct {
+	feed    string
+	blocked func() bool
+}
 
-func newUpdateSource() *updateSource { return &updateSource{feed: updateFeed()} }
+func newUpdateSource(blocked ...func() bool) *updateSource {
+	var fn func() bool
+	if len(blocked) > 0 {
+		fn = blocked[0]
+	}
+	return &updateSource{feed: updateFeed(), blocked: fn}
+}
 
 // Manifest returns the manifest of the running platform. The app offers no
 // prereleases, so the feed is the manifest of the latest release whichever
 // channel the updater asks for.
 func (s *updateSource) Manifest(ctx context.Context, prereleases bool) (io.ReadCloser, error) {
+	if s.blocked != nil && s.blocked() {
+		return nil, errors.New("单机模式已开启，已跳过检查更新")
+	}
 	ctx, cancel := context.WithTimeout(ctx, updateManifestTimeout)
 	body, err := updateGet(ctx, s.feed)
 	if err != nil {
@@ -75,6 +87,9 @@ func (s *updateSource) Manifest(ctx context.Context, prereleases bool) (io.ReadC
 // Open returns the release file that the manifest names, which the updater
 // reads until it has the size the manifest gives.
 func (s *updateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	if s.blocked != nil && s.blocked() {
+		return nil, errors.New("单机模式已开启，已跳过下载更新")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := updateGet(ctx, rawURL)
 	if err != nil {
@@ -82,6 +97,10 @@ func (s *updateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, 
 		return nil, err
 	}
 	return newStallGuard(body, cancel, updateStallTimeout), nil
+}
+
+func isAllowedUpdateURL(u *url.URL) bool {
+	return u != nil && (u.Scheme == "https" || (u.Scheme == "http" && isLoopbackHost(u.Hostname())))
 }
 
 // updateGet fetches rawURL through the transport the updater uses, so that
@@ -92,10 +111,21 @@ func updateGet(ctx context.Context, rawURL string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+	if !isAllowedUpdateURL(u) {
 		return nil, fmt.Errorf("refusing to download %s: updates need HTTPS", rawURL)
 	}
-	client := &http.Client{Transport: netproxy.Transport()}
+	client := &http.Client{
+		Transport: netproxy.Transport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if !isAllowedUpdateURL(req.URL) {
+				return fmt.Errorf("refusing to follow redirect to %s: updates need HTTPS", req.URL)
+			}
+			return nil
+		},
+	}
 	for try := 0; ; try++ {
 		body, err := updateTry(ctx, client, rawURL)
 		if err == nil {

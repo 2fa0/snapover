@@ -36,7 +36,12 @@ func (a *app) startUpdates() {
 		// dropped would leave a check, or a download it started on its own,
 		// waiting with no window to cancel it. Its own feed takes over again
 		// if this one cannot find the manifest.
-		mygo.Updater.SetSource(newUpdateSource())
+		mygo.Updater.SetSource(newUpdateSource(func() bool {
+			a.standaloneMu.Lock()
+			on := a.standalone
+			a.standaloneMu.Unlock()
+			return on
+		}))
 		a.cleanUpdateLeftovers()
 	}
 	a.readUpdateState()
@@ -66,6 +71,11 @@ func (a *app) readUpdateState() {
 // nowhere at all when it ran in the background: the settings page says so
 // instead, once the check has had the time it is allowed.
 func (a *app) checkForUpdates() {
+	if a.standalone {
+		a.reportStatusError("单机模式已开启，关闭后可检查更新")
+		a.refreshTray()
+		return
+	}
 	if !a.updatesEnabled {
 		a.reportStatusError("这个版本不能自动更新，请从发布页下载新版")
 		a.refreshTray()
