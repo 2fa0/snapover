@@ -24,7 +24,7 @@ var pasteboardReader struct {
 	err         error
 	create      func(objc.ID, *uintptr) int32
 	synchronize func(uintptr) uint32
-	count       func(uintptr, *uint32) int32
+	count       func(uintptr, *uint64) int32 // ItemCount is unsigned long (64-bit on darwin).
 	item        func(uintptr, int64, *uintptr) int32
 	data        func(uintptr, uintptr, objc.ID, *uintptr) int32
 	length      func(uintptr) int64
@@ -33,7 +33,10 @@ var pasteboardReader struct {
 }
 
 var readPasteboardName = func() objc.ID {
-	return objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), unsafe.StringData("com.apple.pasteboard.clipboard\x00"))
+	raw := "com.apple.pasteboard.clipboard\x00"
+	id := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), unsafe.StringData(raw))
+	runtime.KeepAlive(raw)
+	return id
 }
 
 func readNativePasteboardData(typ string, limit int) ([]byte, error) {
@@ -84,7 +87,7 @@ func readNativePasteboardItems(typ string, limit, maxItems int) ([][]byte, error
 		}
 		defer pasteboardReader.release(board)
 		pasteboardReader.synchronize(board)
-		var count uint32
+		var count uint64
 		if status := pasteboardReader.count(board, &count); status != 0 {
 			err = fmt.Errorf("读取剪贴板条目失败：%d", status)
 			return
@@ -94,12 +97,12 @@ func readNativePasteboardItems(typ string, limit, maxItems int) ([][]byte, error
 		}
 		if maxItems == 1 {
 			count = 1
-		} else if count > uint32(maxItems) {
+		} else if count > uint64(maxItems) {
 			err = errors.New("剪贴板文件数量超过上限")
 			return
 		}
 		total := 0
-		for index := uint32(1); index <= count; index++ {
+		for index := uint64(1); index <= count; index++ {
 			var value []byte
 			value, err = copyPasteboardItem(board, int64(index), typ, limit-total)
 			if err != nil {
@@ -121,7 +124,9 @@ func copyPasteboardItem(board uintptr, index int64, typ string, limit int) (raw 
 		err = fmt.Errorf("读取剪贴板条目失败：%d", status)
 		return
 	}
-	name := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), unsafe.StringData(typ+"\x00"))
+	rawTyp := typ + "\x00"
+	name := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), unsafe.StringData(rawTyp))
+	runtime.KeepAlive(rawTyp)
 	status := pasteboardReader.data(board, item, name, &data)
 	if status == -25133 { // badPasteboardFlavorErr: try the next format.
 		return

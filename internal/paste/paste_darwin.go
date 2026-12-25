@@ -49,7 +49,7 @@ var (
 	cgPost      func(tap uint32, event uintptr)
 	cfRelease   func(ref uintptr)
 	cgErr       error
-	cgModifiers func(state uint32) uint64
+	cgModifiers func(state int32) uint64
 
 	cfOnce             sync.Once
 	cfGetTypeID        func(cf uintptr) uintptr

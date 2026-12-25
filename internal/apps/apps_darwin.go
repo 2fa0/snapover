@@ -348,5 +348,8 @@ func trimTrailingPartialUTF8(b []byte) []byte {
 
 // nsStringWith makes an NSString of s, which the runtime copies.
 func nsStringWith(s string) objc.ID {
-	return objc.ID(objc.GetClass("NSString")).Send(selStringWithUTF8, unsafe.StringData(s+"\x00"))
+	raw := s + "\x00"
+	id := objc.ID(objc.GetClass("NSString")).Send(selStringWithUTF8, unsafe.StringData(raw))
+	runtime.KeepAlive(raw)
+	return id
 }
