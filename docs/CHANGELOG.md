@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.13.2
+
+- 修复 macOS 剪贴板读取调用 `PasteboardGetItemCount` 时参数宽度错误（`uint32` 误代 64 位 `ItemCount` / `unsigned long`）导致的 4 字节堆越界清零问题；该问题在长期运行后可能破坏 `encoding/json` 缓存的字段名，表现为保存设置时持续报错 `invalid character '\x00' looking for beginning of object key string`。
+- 加固 macOS 原生 FFI 边界：将 `CGEventSourceFlagsState` 参数类型修正为 `int32`，并为传给 `NSString stringWithUTF8String:` 的临时 C 字符串补充 `runtime.KeepAlive`。
+
 ## 0.13.1
 
 - 主窗口复制历史改为按「置顶 / 今天 / 昨天 / 更早」分组，宽窗口支持双栏预览面板与拖拽发送文件；优化设备拓扑卡片、连接指引和界面控件样式。
