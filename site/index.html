@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snapover — 在 Mac 上 ⌘C，在 Windows 上 Ctrl+V</title>
+  <meta name="description" content="Snapover 是一款使用 Go 与原生控件构建的局域网剪贴板同步工具。支持 macOS 13+ 与 Windows 10/11，文字、截图、文件与整个文件夹直连同步，无需账号，免费开源。">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Snapover — 在 Mac 上 ⌘C，在 Windows 上 Ctrl+V">
+  <meta property="og:description" content="文字、截图、文件与整个文件夹。TLS 1.3 局域网直连，无需账号，免费开源。">
+  <meta property="og:image" content="https://2fa0.github.io/snapover/assets/showcase_zh.png">
+  <meta property="og:url" content="https://2fa0.github.io/snapover/">
+  <link rel="icon" type="image/png" href="./assets/app.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">跳到正文</a>
+
+  <header class="site-header" id="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="Snapover">
+        <img class="brand-icon" src="./assets/app.png" alt="" width="28" height="28">
+        <span class="brand-name">Snapover</span>
+      </a>
+
+      <nav class="site-nav" aria-label="主导航" data-i18n-aria="nav.label">
+        <a href="#history" data-section="history" data-i18n="nav.history">复制历史</a>
+        <a href="#setup" data-section="setup" data-i18n="nav.setup">安装配对</a>
+        <a href="#security" data-section="security" data-i18n="nav.security">隐私安全</a>
+        <a href="#more" data-section="more" data-i18n="nav.more">更多功能</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="ctrl-btn ctrl-fixed" id="theme-toggle" aria-label="切换浅色或深色主题" data-i18n-aria="theme.toggle">
+          <span id="theme-label" data-i18n="theme.dark">深色</span>
+        </button>
+
+        <button type="button" class="ctrl-btn ctrl-fixed" id="lang-toggle" aria-label="Switch language">
+          <span class="lang-label">EN</span>
+        </button>
+
+        <a class="ctrl-btn" href="https://github.com/2fa0/snapover" target="_blank" rel="noopener noreferrer">
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero + Interactive Bridge (replaces redundant 3-column text scenarios) -->
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-top">
+          <p class="hero-meta" data-reveal>
+            <span class="meta-version" id="release-version">v0.13.2</span>
+            <span data-i18n="hero.meta">· macOS 13+ / Windows 10/11 · Apache-2.0 开源</span>
+          </p>
+
+          <h1 class="hero-title" data-reveal style="--d: 40ms" data-i18n-html="hero.title">
+            在 Mac 上 <kbd>⌘C</kbd>，<br>在 Windows 上 <kbd>Ctrl+V</kbd>。
+          </h1>
+
+          <p class="hero-lead" data-reveal style="--d: 90ms" data-i18n="hero.lead">
+            文字、截图、文件与整个文件夹。同一局域网配对一次，复制即粘贴。
+          </p>
+
+          <div class="hero-cta" data-reveal style="--d: 140ms">
+            <a class="btn btn-primary" id="primary-download" href="https://github.com/2fa0/snapover/releases/latest" target="_blank" rel="noopener noreferrer">
+              <span id="primary-download-label" data-i18n="hero.dlDefault">下载最新版本</span>
+              <span class="btn-arrow" aria-hidden="true">↓</span>
+            </a>
+            <a class="btn btn-secondary" href="#setup" data-i18n="hero.allPlatforms">查看全部安装包</a>
+          </div>
+        </div>
+
+        <!-- Interactive Copy -> Paste Bridge -->
+        <div class="bridge" id="sync-bridge" data-reveal style="--d: 180ms" aria-label="跨机同步交互演示">
+          <div class="bridge-bar">
+            <div class="segmented" id="bridge-tabs" role="tablist" aria-label="演示内容类型">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn is-active" data-demo="text" role="tab" aria-selected="true" data-i18n="bridge.tabText">文字与代码</button>
+              <button type="button" class="seg-btn" data-demo="image" role="tab" aria-selected="false" data-i18n="bridge.tabImage">截图</button>
+              <button type="button" class="seg-btn" data-demo="folder" role="tab" aria-selected="false" data-i18n="bridge.tabFolder">整个文件夹</button>
+            </div>
+            <p class="bridge-caption" id="bridge-caption">常驻菜单栏与系统托盘，关掉窗口也照常同步。</p>
+          </div>
+
+          <div class="bridge-stage">
+            <div class="peer-box" id="peer-mac">
+              <div class="peer-head">
+                <span class="peer-name">MacBook Pro</span>
+                <kbd class="key-cap" id="key-copy">⌘C</kbd>
+              </div>
+              <div class="peer-payload" id="mac-payload">
+                <span class="payload-kind" id="mac-kind">TEXT</span>
+                <strong class="payload-title" id="mac-title">https://example.com/docs/sync-protocol</strong>
+                <span class="payload-meta" id="mac-meta">38 B · Browser</span>
+              </div>
+            </div>
+
+            <div class="bridge-wire" aria-hidden="true">
+              <div class="wire-track">
+                <span class="wire-beam" id="wire-beam"></span>
+              </div>
+              <span class="wire-label">TLS 1.3 · LAN</span>
+            </div>
+
+            <div class="peer-box" id="peer-win">
+              <div class="peer-head">
+                <span class="peer-name">Windows PC</span>
+                <kbd class="key-cap" id="key-paste">Ctrl+V</kbd>
+              </div>
+              <div class="peer-payload" id="win-payload">
+                <div class="payload-status-row">
+                  <span class="payload-kind" id="win-kind">TEXT</span>
+                  <span class="paste-done" id="paste-done" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path class="check-path" d="M3.5 8.5 6.5 11.5 12.5 5"></path>
+                    </svg>
+                  </span>
+                </div>
+                <strong class="payload-title" id="win-title">https://example.com/docs/sync-protocol</strong>
+                <span class="payload-meta" id="win-meta">已同步至剪贴板 · 12 ms</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Real product screenshot -->
+        <div class="hero-stage" data-reveal style="--d: 220ms">
+          <img
+            id="showcase-img"
+            class="showcase-img"
+            src="./assets/showcase_zh.png"
+            alt="Snapover 主界面与快速粘贴面板"
+            width="1600"
+            height="1000"
+            decoding="async"
+            fetchpriority="high"
+          >
+        </div>
+      </div>
+    </section>
+
+    <!-- Clipboard History & Shortcuts (deduplicated, borderless) -->
+    <section class="section section-tinted" id="history">
+      <div class="wrap split-layout">
+        <div class="split-copy" data-reveal>
+          <h2 class="section-title" data-i18n="history.title">剪贴板历史与快速粘贴</h2>
+          <p class="section-desc" data-i18n="history.desc">
+            复制过的内容都留在本机。随时唤出搜索，回车直接贴进当前应用。
+          </p>
+
+          <ul class="rule-list">
+            <li data-i18n="history.li1">图片悬停出大图，支持独立窗口缩放与平移</li>
+            <li data-i18n="history.li2">默认保留 1000 条 / 30 天 / 2 GB，置顶条目不自动清理</li>
+            <li data-i18n="history.li3">全部快捷键可在设置里自定义；macOS 快捷粘贴需辅助功能权限</li>
+          </ul>
+        </div>
+
+        <div class="shortcut-block" data-reveal style="--d: 80ms">
+          <div class="panel-header">
+            <span class="panel-title" data-i18n="history.tableTitle">默认快捷键</span>
+            <div class="segmented" id="os-tabs" role="tablist" aria-label="操作系统快捷键切换">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn is-active" data-os="mac" role="tab" aria-selected="true">macOS</button>
+              <button type="button" class="seg-btn" data-os="win" role="tab" aria-selected="false">Windows</button>
+            </div>
+          </div>
+
+          <dl class="shortcut-list" id="shortcut-list">
+            <div class="shortcut-row">
+              <dt data-i18n="shortcuts.open">唤出快速历史</dt>
+              <dd data-mac="⌥⌘V / ⌘⇧V" data-win="Alt+V"><kbd>⌥⌘V</kbd> / <kbd>⌘⇧V</kbd></dd>
+            </div>
+            <div class="shortcut-row">
+              <dt data-i18n="shortcuts.manual">手动模式下复制并同步</dt>
+              <dd data-mac="⌥⌘C" data-win="Ctrl+Alt+C"><kbd>⌥⌘C</kbd></dd>
+            </div>
+            <div class="shortcut-row">
+              <dt data-i18n="shortcuts.pinned">粘贴前九个置顶条目</dt>
+              <dd data-mac="⌘1 – ⌘9" data-win="Ctrl+1 – Ctrl+9"><kbd>⌘1</kbd> – <kbd>⌘9</kbd></dd>
+            </div>
+            <div class="shortcut-row">
+              <dt data-i18n="shortcuts.copyOnly">只写入剪贴板，不直接粘贴</dt>
+              <dd data-mac="⌥Enter" data-win="Alt+Enter"><kbd>⌥Enter</kbd></dd>
+            </div>
+            <div class="shortcut-row">
+              <dt data-i18n="shortcuts.pin">置顶 / 取消置顶选中条目</dt>
+              <dd data-mac="⌘⇧P" data-win="Ctrl+Shift+P"><kbd>⌘⇧P</kbd></dd>
+            </div>
+            <div class="shortcut-row">
+              <dt data-i18n="shortcuts.del">删除选中条目</dt>
+              <dd data-mac="⌘⇧⌫" data-win="Ctrl+Shift+Backspace"><kbd>⌘⇧⌫</kbd></dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install & Pair -->
+    <section class="section" id="setup">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" data-i18n="setup.title">安装与配对，三步开始</h2>
+        </div>
+
+        <div class="download-strip" data-reveal style="--d: 40ms">
+          <a class="dl-row" id="dl-mac-arm" href="https://github.com/2fa0/snapover/releases/latest" target="_blank" rel="noopener noreferrer">
+            <div class="dl-main">
+              <span class="dl-os">macOS · Apple Silicon</span>
+              <span class="dl-sub" data-i18n="setup.macArm">macOS 13+，M 系列芯片</span>
+            </div>
+            <div class="dl-right">
+              <span class="dl-ext">.dmg</span>
+              <span class="dl-arrow" aria-hidden="true">→</span>
+            </div>
+          </a>
+
+          <a class="dl-row" id="dl-mac-intel" href="https://github.com/2fa0/snapover/releases/latest" target="_blank" rel="noopener noreferrer">
+            <div class="dl-main">
+              <span class="dl-os">macOS · Intel</span>
+              <span class="dl-sub" data-i18n="setup.macIntel">macOS 13+，x86_64 芯片</span>
+            </div>
+            <div class="dl-right">
+              <span class="dl-ext">.dmg</span>
+              <span class="dl-arrow" aria-hidden="true">→</span>
+            </div>
+          </a>
+
+          <a class="dl-row" id="dl-win" href="https://github.com/2fa0/snapover/releases/latest" target="_blank" rel="noopener noreferrer">
+            <div class="dl-main">
+              <span class="dl-os">Windows · x64</span>
+              <span class="dl-sub" data-i18n="setup.win">Windows 10/11，支持便携模式</span>
+            </div>
+            <div class="dl-right">
+              <span class="dl-ext">.zip</span>
+              <span class="dl-arrow" aria-hidden="true">→</span>
+            </div>
+          </a>
+        </div>
+
+        <ol class="steps-strip">
+          <li class="step-col" data-reveal style="--d: 0ms">
+            <span class="step-num">1</span>
+            <h3 data-i18n="setup.s1Title">两台电脑安装</h3>
+            <p data-i18n-html="setup.s1Desc">
+              macOS 拖入「应用程序」；Windows 解压运行 <code>Snapover.exe</code>。
+            </p>
+          </li>
+
+          <li class="step-col" data-reveal style="--d: 60ms">
+            <span class="step-num">2</span>
+            <h3 data-i18n="setup.s2Title">核对六位配对码</h3>
+            <p data-i18n="setup.s2Desc">
+              同一局域网内点击「配对」，两端核对相同六位码并分别确认。
+            </p>
+          </li>
+
+          <li class="step-col" data-reveal style="--d: 120ms">
+            <span class="step-num">3</span>
+            <h3 data-i18n="setup.s3Title">复制，切过去，粘贴</h3>
+            <p data-i18n="setup.s3Desc">
+              以后自动重连，休眠唤醒或切换网络无需重新操作。
+            </p>
+          </li>
+        </ol>
+
+        <details class="fold-block" data-reveal style="--d: 140ms">
+          <summary data-i18n="setup.noticeSummary">首次启动遇到系统安全拦截或防火墙提示？</summary>
+          <div class="fold-body">
+            <p data-i18n-html="setup.noticeMac">
+              <strong>macOS：</strong>使用固定自签名证书，尚未经 Apple 公证。首次打开请右键 <code>Snapover.app</code> 选择「打开」，或执行 <code>xattr -cr /Applications/Snapover.app</code>。系统询问「本地网络」权限时请允许。
+            </p>
+            <p data-i18n-html="setup.noticeWin">
+              <strong>Windows：</strong>尚未进行代码签名，SmartScreen 可选择「更多信息 → 仍要运行」。防火墙需放行入站 TCP <code>47821</code>（自动发现另需 UDP <code>5353</code>），可在「连接设备」页一键添加规则。
+            </p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Privacy & Security (focused; limits tucked into progressive disclosure) -->
+    <section class="section section-tinted" id="security">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" data-i18n="security.title">隐私与安全，默认拉满</h2>
+          <p class="section-desc" data-i18n="security.desc">
+            不设中转服务器，不收集遥测，数据只留在你的电脑上。
+          </p>
+        </div>
+
+        <div class="security-grid" data-reveal style="--d: 40ms">
+          <div class="sec-item">
+            <h3 data-i18n="security.i1Title">点对点 TLS 1.3 直连</h3>
+            <p data-i18n="security.i1Desc">首次核对六位校验码，后续校验固定证书指纹，解绑立即断开。</p>
+          </div>
+          <div class="sec-item">
+            <h3 data-i18n="security.i2Title">自动跳过密码</h3>
+            <p data-i18n="security.i2Desc">密码管理器标记的敏感条目不入历史，也不发送。</p>
+          </div>
+          <div class="sec-item">
+            <h3 data-i18n="security.i3Title">一键隐私模式</h3>
+            <p data-i18n="security.i3Desc">开启期间不记录、不收发，关闭后不补发期间内容。</p>
+          </div>
+          <div class="sec-item">
+            <h3 data-i18n="security.i4Title">纯本地，零遥测</h3>
+            <p data-i18n="security.i4Desc">日志不记录剪贴板正文、图片字节或私钥。</p>
+          </div>
+        </div>
+
+        <details class="fold-block" data-reveal style="--d: 80ms">
+          <summary data-i18n="limits.summary">查看默认容量上限与已知限制（文字 1 MB / 图片 20 MB / RDP 说明）</summary>
+          <div class="fold-body">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="limits.colItem">项目</th>
+                  <th data-i18n="limits.colDefault">默认值</th>
+                  <th data-i18n="limits.colNote">说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-i18n="limits.r1Item">文字</td>
+                  <td class="num">1 MB</td>
+                  <td data-i18n="limits.r1Note">可在设置中调整至 1–20 MB</td>
+                </tr>
+                <tr>
+                  <td data-i18n="limits.r2Item">图片</td>
+                  <td class="num">20 MB</td>
+                  <td data-i18n="limits.r2Note">超出后仅留在本机历史</td>
+                </tr>
+                <tr>
+                  <td data-i18n="limits.r3Item">剪贴板文件批次</td>
+                  <td class="num">20 MB</td>
+                  <td data-i18n="limits.r3Note">可调，不影响主动发送大文件</td>
+                </tr>
+                <tr>
+                  <td data-i18n="limits.r4Item">历史存储</td>
+                  <td class="num">1000 / 30d / 2 GB</td>
+                  <td data-i18n="limits.r4Note">超限先清未置顶，置顶永久保留</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="limits-foot" data-i18n="limits.foot">
+              Windows 远程桌面（RDP）请关闭剪贴板共享，避免 rdpclip.exe 覆盖已接收内容；暂不内置公网中继与富文本同步。
+            </p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- More Capabilities, CLI & Closing -->
+    <section class="section" id="more">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" data-i18n="more.title">不止剪贴板：大文件、手机与命令行</h2>
+        </div>
+
+        <dl class="capability-list" data-reveal style="--d: 40ms">
+          <div class="cap-item">
+            <dt data-i18n="more.m1Title">主动发送大文件</dt>
+            <dd data-i18n="more.m1Desc">直发对端接收目录，不改剪贴板，支持断点续传且无大小上限。</dd>
+          </div>
+          <div class="cap-item">
+            <dt data-i18n="more.m2Title">按习惯控制同步</dt>
+            <dd data-i18n="more.m2Desc">手动同步、暂停、只同步文字、应用黑白名单，独立开关。</dd>
+          </div>
+          <div class="cap-item">
+            <dt data-i18n="more.m3Title">Tailscale 跨网络直连</dt>
+            <dd data-i18n="more.m3Desc">不在同一局域网时，开启 Tailscale 即可继续点对点加密同步。</dd>
+          </div>
+          <div class="cap-item">
+            <dt data-i18n="more.m4Title">LocalSend 互通</dt>
+            <dd data-i18n="more.m4Desc">开启兼容后可直接与附近的 LocalSend 设备互传文件。</dd>
+          </div>
+          <div class="cap-item">
+            <dt data-i18n="more.m5Title">手机扫码与网页访问</dt>
+            <dd data-i18n="more.m5Desc">单条 5 分钟扫码分享，或按需开启局域网网页与手机互传。</dd>
+          </div>
+          <div class="cap-item">
+            <dt data-i18n="more.m6Title">单机模式</dt>
+            <dd data-i18n="more.m6Desc">仅保留本机历史与快速粘贴，不监听端口也不广播设备。</dd>
+          </div>
+        </dl>
+
+        <div class="cli-surface" data-reveal style="--d: 80ms">
+          <div class="cli-head">
+            <div>
+              <h3 data-i18n="cli.title">内置命令行 snapover-cli</h3>
+              <p data-i18n="cli.desc">直接复用桌面应用已建立的配对与连接，适合脚本与终端日志推送。</p>
+            </div>
+            <button type="button" class="copy-btn" id="copy-cli">
+              <span class="copy-icon" aria-hidden="true">
+                <svg class="ic-copy" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
+                  <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"></path>
+                </svg>
+                <svg class="ic-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path class="check-path" d="M3.5 8.5 6.5 11.5 12.5 5"></path>
+                </svg>
+              </span>
+              <span class="copy-text" id="copy-cli-text" data-i18n="cli.copy">复制示例</span>
+            </button>
+          </div>
+
+          <pre class="code-block"><code id="cli-code">snapover send file './report.pdf' './screenshot.png'
+snapover send text 'hello'
+snapover send image './screenshot.jpg'
+cat ./error.log | snapover send text --stdin</code></pre>
+
+          <div class="cli-foot">
+            <span data-i18n="cli.foot">文件落入对端接收目录，文字与图片写入对端剪贴板。</span>
+            <a class="inline-link" id="doc-cli-link" href="https://github.com/2fa0/snapover/blob/main/docs/cli.md" target="_blank" rel="noopener noreferrer" data-i18n="cli.link">查看命令行指南</a>
+          </div>
+        </div>
+
+        <details class="fold-block" data-reveal style="--d: 100ms">
+          <summary data-i18n="compare.summary">和 Maccy、Ditto、LocalSend 有什么区别？</summary>
+          <div class="fold-body">
+            <table class="data-table compare-table">
+              <thead>
+                <tr>
+                  <th data-i18n="compare.colNeed">你的主要需求</th>
+                  <th data-i18n="compare.colFit">更合适的选择</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-i18n="compare.r1">只在一台 Mac 上管理复制历史</td>
+                  <td><a class="inline-link" href="https://maccy.app" target="_blank" rel="noopener noreferrer">Maccy</a></td>
+                </tr>
+                <tr>
+                  <td data-i18n="compare.r2">只在一台 Windows 上管理复制历史</td>
+                  <td><a class="inline-link" href="https://ditto-cp.sourceforge.io" target="_blank" rel="noopener noreferrer">Ditto</a></td>
+                </tr>
+                <tr>
+                  <td data-i18n="compare.r3">偶尔在手机与电脑之间发文件</td>
+                  <td><a class="inline-link" href="https://localsend.org" target="_blank" rel="noopener noreferrer">LocalSend</a></td>
+                </tr>
+                <tr class="row-highlight">
+                  <td data-i18n="compare.r4">两台电脑摆在同一个桌面，文字、截图、文件、历史、终端高频来回走</td>
+                  <td><strong>Snapover</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <div class="closing-cta" data-reveal style="--d: 120ms">
+          <div>
+            <h2 class="closing-title" data-i18n="closing.title">在两台电脑上装上 Snapover</h2>
+            <p class="closing-desc" data-i18n="closing.desc">免费开源，Go 原生构建，下载即可使用。</p>
+          </div>
+          <div class="closing-actions">
+            <a class="btn btn-primary" id="closing-download" href="https://github.com/2fa0/snapover/releases/latest" target="_blank" rel="noopener noreferrer">
+              <span id="closing-download-label" data-i18n="hero.dlDefault">下载最新版本</span>
+              <span class="btn-arrow" aria-hidden="true">↓</span>
+            </a>
+            <a class="btn btn-secondary" id="doc-features-link" href="https://github.com/2fa0/snapover/blob/main/docs/features.md" target="_blank" rel="noopener noreferrer" data-i18n="closing.docs">阅读功能文档</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/app.png" alt="" width="22" height="22">
+        <span>Snapover</span>
+        <span class="footer-license">Apache-2.0 · Copyright 2026 2fa0</span>
+      </div>
+
+      <div class="footer-links">
+        <a href="https://github.com/2fa0/snapover" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/2fa0/snapover/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a id="footer-build-link" href="https://github.com/2fa0/snapover/blob/main/docs/build.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.build">构建与发布</a>
+        <a href="https://github.com/2fa0/snapover/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.security">安全反馈</a>
+        <a href="https://github.com/2fa0/snapover/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">提交 Issue</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
