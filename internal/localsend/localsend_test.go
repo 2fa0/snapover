@@ -239,6 +239,76 @@ func TestTLSUsesSelectedCertificate(t *testing.T) {
 	}
 }
 
+// LocalSend 1.18.2 and later require a client certificate and advertise a CA
+// list our self-signed certificate cannot match, which is what Go drops before
+// it would present anything from tls.Config.Certificates.
+func TestClientPresentsCertificateWhenReceiverRequiresOne(t *testing.T) {
+	receiver, err := identity.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := identity.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	acceptable := x509.NewCertPool()
+	acceptable.AddCert(stranger.Certificate)
+
+	received := make(chan []byte, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var leaf []byte
+		if certs := r.TLS.PeerCertificates; len(certs) > 0 {
+			leaf = certs[0].Raw
+		}
+		received <- leaf
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{receiver.TLS}, ClientAuth: tls.RequireAnyClientCert, ClientCAs: acceptable}
+	server.StartTLS()
+	defer server.Close()
+
+	sender, err := identity.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(Options{Certificate: sender.TLS, Fingerprint: sender.Fingerprint, DisableMulticast: true})
+	_, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "https://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := service.clientFor(Peer{
+		Info: DeviceInfo{Fingerprint: receiver.Fingerprint, Protocol: "https", Port: port},
+		IP:   "127.0.0.1",
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get(client.baseURL + "/api/localsend/v2/info")
+	if err != nil {
+		t.Fatalf("receiver that requires a client certificate refused the connection: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	// Certificates alone cannot answer that request: Go drops a certificate the
+	// advertised CA list does not cover, so the first response never arrives.
+	naive := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{sender.TLS}, InsecureSkipVerify: true}}}
+	defer naive.CloseIdleConnections()
+	if resp, err := naive.Get(server.URL); err == nil {
+		resp.Body.Close()
+		t.Fatal("receiver accepted a handshake that dropped the requested certificate")
+	}
+	if leaf := <-received; !bytes.Equal(leaf, sender.TLS.Certificate[0]) {
+		t.Fatal("receiver did not get the sender certificate")
+	}
+}
+
 func TestPhysicalAddressUsesMatchingSubnet(t *testing.T) {
 	physical := net.ParseIP("192.0.2.2")
 	virtual := net.ParseIP("198.51.100.2")

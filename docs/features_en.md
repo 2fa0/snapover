@@ -526,7 +526,9 @@ Requires LocalSend **1.9+** (protocol v2); earlier versions cannot discover
 Snapover. PIN protection requires LocalSend **1.15+** (protocol v2.1). Devices must be on the same physical IPv4 subnet. Discovery uses multicast UDP
 `53317`. Incoming transfers use HTTPS on TCP `53317` by default. If the port
 is busy, allow the active port shown in Settings through your firewall. Snapover
-checks the selected HTTPS device’s certificate fingerprint. A device that uses
+checks the selected HTTPS device’s certificate fingerprint and answers a
+receiver that asks for a client certificate (LocalSend 1.18.2 and later) with
+its own identity certificate. A device that uses
 plain HTTP requires confirmation on every send. PINs require HTTPS.
 
 ## Scan to get on phone

@@ -45,11 +45,23 @@ func (s *Service) clientFor(peer Peer, discovery bool) (peerClient, error) {
 	if protocol == "https" && fingerprint == "" {
 		return peerClient{}, errors.New("LocalSend 设备的证书指纹无效")
 	}
+	// LocalSend 1.18.2 and later (protocol 2.2) ask for a client certificate and
+	// abort the handshake with "tls: certificate required" when none arrives.
+	// Their request lists a CA our self-signed certificate can never be signed
+	// by, so Go would drop it from Certificates; answer the request directly.
+	own := s.cert
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{
 			// LocalSend uses self-signed certificates. Check the selected leaf instead of a CA.
 			InsecureSkipVerify: true,
 			MinVersion:         tls.VersionTLS12,
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				if len(own.Certificate) == 0 {
+					return &tls.Certificate{}, nil
+				}
+				cert := own
+				return &cert, nil
+			},
 			VerifyConnection: func(state tls.ConnectionState) error {
 				if len(state.PeerCertificates) == 0 || identity.Fingerprint(state.PeerCertificates[0]) != fingerprint {
 					return errors.New("LocalSend 设备证书已变化，请刷新后重新选择")
