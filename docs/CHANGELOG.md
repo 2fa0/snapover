@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.13.3
+
+- 降低常驻内存：关闭历史窗口后释放缩略图、来源应用与文件可用性等界面缓存；图片缩放与 PNG 编码改走直接像素路径，空闲时把释放的页面归还系统；接收文本只计算一次哈希，文件发送队列上限改为按默认单文件上限推导。
+- 修复向 LocalSend 1.18.2 及以上版本的设备发送时握手失败的问题：对方要求客户端证书时出示本机身份证书。
+- 「连接设备」页新增 LocalSend 区块，列出发现的设备并可点选直接跳到「发送文件」；「发送文件」的目标按 Snapover、LocalSend、网页访问分组。
+- 网络帧写入复用缓冲区，减少大文件分块传输时的重复分配；新增项目落地页与 GitHub Pages 自动部署。
+
 ## 0.13.2
 
 - 修复 macOS 剪贴板读取调用 `PasteboardGetItemCount` 时参数宽度错误（`uint32` 误代 64 位 `ItemCount` / `unsigned long`）导致的 4 字节堆越界清零问题；该问题在长期运行后可能破坏 `encoding/json` 缓存的字段名，表现为保存设置时持续报错 `invalid character '\x00' looking for beginning of object key string`。
