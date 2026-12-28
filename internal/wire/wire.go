@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/vmihailenco/msgpack/v5"
 	"github.com/vmihailenco/msgpack/v5/msgpcode"
@@ -136,10 +137,27 @@ type Error struct {
 	Msg  string `msgpack:"msg"`
 }
 
+const maxPooledFrame = 512 << 10
+
+var writeBufPool = sync.Pool{
+	New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 512))
+	},
+}
+
 func WriteMsg(w io.Writer, typ byte, v any) error {
-	// Reserve the header in the encoded buffer so large text is not copied
-	// into a second, equally large frame before every socket write.
-	frame := bytes.NewBuffer(make([]byte, 5, 256))
+	// Reserve the header in a pooled buffer so chunked image/file transfers do
+	// not repeatedly grow and discard 256 KiB slices on every frame.
+	frame := writeBufPool.Get().(*bytes.Buffer)
+	frame.Reset()
+	defer func() {
+		if frame.Cap() <= maxPooledFrame {
+			frame.Reset()
+			writeBufPool.Put(frame)
+		}
+	}()
+	var zeroHeader [5]byte
+	frame.Write(zeroHeader[:])
 	if v != nil {
 		enc := msgpack.GetEncoder()
 		enc.Reset(frame)

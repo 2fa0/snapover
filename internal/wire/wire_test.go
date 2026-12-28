@@ -109,6 +109,18 @@ func BenchmarkWriteLargeText(b *testing.B) {
 	}
 }
 
+func BenchmarkWriteFileChunk(b *testing.B) {
+	msg := FileChunk{ItemID: "file-1", Offset: 0, Data: make([]byte, ChunkSize)}
+	b.ReportAllocs()
+	b.SetBytes(ChunkSize)
+	b.ResetTimer()
+	for range b.N {
+		if err := WriteMsg(io.Discard, TypeFileChunk, msg); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestHelloListenPortCompatibility(t *testing.T) {
 	for _, port := range []string{"", "49000"} {
 		var buf bytes.Buffer
