@@ -1,7 +1,10 @@
 bin/
 dist/
 .mygo/
+.gemini-task/
 *.exe
+# MyGo writes Windows resource objects next to the main package on cross-builds.
+*.syso
 .DS_Store
 resources/windows-*/snapover-cli.exe
 resources/darwin-*/snapover-cli
