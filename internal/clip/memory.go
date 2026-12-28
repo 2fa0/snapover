@@ -25,12 +25,18 @@ const imageIdle = 2 * time.Second
 const reclaimInterval = 15 * time.Second
 
 // ReclaimImageMemory waits for an idle interval instead of forcing a collection
-// in the middle of every large-image burst. At most one timer and one full-size
+// in the middle of every image burst. At most one timer and one full-size
 // image operation exist, and reclamation never competes with a decode.
 func ReclaimImageMemory(width, height int) {
-	if width <= 0 || height <= 0 || uint64(width)*uint64(height)*4 < 32<<20 {
+	if width <= 0 || height <= 0 || uint64(width)*uint64(height)*4 < 8<<20 {
 		return
 	}
+	ReclaimIdleMemory()
+}
+
+// ReclaimIdleMemory schedules a throttled debug.FreeOSMemory after a short idle
+// window, sharing the same cooldown and image-decode exclusion as ReclaimImageMemory.
+func ReclaimIdleMemory() {
 	reclaim.Lock()
 	defer reclaim.Unlock()
 	if reclaim.timer != nil {

@@ -11,10 +11,10 @@ import (
 	"image"
 	"math"
 
+	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/history"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/draw"
 )
 
 const (
@@ -139,9 +139,13 @@ func (v *imageViewerState) release() {
 	if v.cancel != nil {
 		v.cancel()
 	}
+	hadBitmap := v.bmp != nil
 	v.bmp = nil
 	v.request = nil
 	v.closed, v.openRequest = true, nil
+	if hadBitmap {
+		clip.ReclaimIdleMemory()
+	}
 }
 
 func (a *app) loadViewerImage(v *imageViewerState) {
@@ -210,9 +214,7 @@ func boundedViewerImage(img image.Image) image.Image {
 	}
 	by := math.Sqrt(float64(w) * float64(h) / viewerMaxPixels)
 	tw, th := max(1, int(float64(w)/by)), max(1, int(float64(h)/by))
-	dst := image.NewNRGBA(image.Rect(0, 0, tw, th))
-	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
-	return dst
+	return clip.ScaleApproxBiLinear(img, tw, th)
 }
 
 // natural is the picture's size in DIPs at one image pixel to one device

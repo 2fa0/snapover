@@ -193,7 +193,11 @@ func checkImageConfig(cfg image.Config) error {
 }
 
 func HashText(s string) [32]byte {
-	return blake3.Sum256([]byte(normalizeNewlines(s)))
+	h := blake3.New()
+	_, _ = h.WriteString(normalizeNewlines(s))
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
 }
 
 // HashImage hashes width, height, and non-premultiplied RGBA. PNG bytes are

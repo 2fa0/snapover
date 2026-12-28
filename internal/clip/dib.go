@@ -94,6 +94,18 @@ func encodeDIBInto(raw []byte, img image.Image) {
 	le.PutUint16(raw[12:], 1)
 	le.PutUint16(raw[14:], 24)
 	le.PutUint32(raw[20:], uint32(stride*h))
+	if src, ok := img.(*image.NRGBA); ok {
+		for y := 0; y < h; y++ {
+			srow := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
+			dst := raw[40+(h-1-y)*stride:]
+			for x := 0; x < w; x++ {
+				i, j := x*4, x*3
+				dst[j], dst[j+1], dst[j+2] = srow[i+2], srow[i+1], srow[i]
+			}
+			clear(dst[w*3 : stride])
+		}
+		return
+	}
 	row := image.NewNRGBA(image.Rect(0, 0, w, 1))
 	for y := 0; y < h; y++ {
 		draw.Draw(row, row.Bounds(), img, image.Pt(b.Min.X, b.Min.Y+y), draw.Src)
@@ -102,8 +114,6 @@ func encodeDIBInto(raw []byte, img image.Image) {
 			i, j := x*4, x*3
 			dst[j], dst[j+1], dst[j+2] = row.Pix[i+2], row.Pix[i+1], row.Pix[i]
 		}
-		for i := w * 3; i < stride; i++ {
-			dst[i] = 0
-		}
+		clear(dst[w*3 : stride])
 	}
 }
