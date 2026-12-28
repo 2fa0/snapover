@@ -112,7 +112,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/snapover-cli.exe ./cmd/s
 
 1. 改 `mygo.json` 的 `version`，并在 `docs/CHANGELOG.md` 加上对应的 `## x.y.z` 小节（更新窗口里的版本说明取自这里，缺了会构建失败）。
 2. 运行 `./build.command`。
-3. 在 `mygo.json` 的 `updates.github` 指向的仓库创建与版本匹配的草稿 Release，标签为 `v<version>`（例如 `v0.8.1`）。上传 `dist/releases/` 中本版本的归档、增量和安装脚本，以及 `dist/` 下的 Windows ZIP、`dist/darwin-arm64/` 和 `dist/darwin-amd64/` 下的 DMG，最后再传本次生成的 `update-*.json`；目录中可能保留旧版本文件，不要混传。三个目标的文件齐全后再发布。
+3. 在 `mygo.json` 的 `updates.github` 指向的仓库创建与版本匹配的草稿 Release，标签为 `v<version>`（例如 `v0.8.1`）。上传 `dist/releases/` 中本版本的归档、增量和安装脚本，以及 `dist/` 下的 Windows ZIP、`dist/darwin-arm64/` 和 `dist/darwin-amd64/` 下的 DMG，最后再传本次生成的 `update-*.json`；目录中可能保留旧版本文件，不要混传。三个目标的文件齐全后再发布。发布说明取 `docs/CHANGELOG.md` 的对应小节，末尾附一行 `官网：https://2fa0.github.io/snapover/`。
 
 清单中的下载地址包含这个标签，不能使用其他标签。旧版本的已发布文件要保留：增量更新要从它们生成。
 

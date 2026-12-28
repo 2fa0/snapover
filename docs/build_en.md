@@ -162,7 +162,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/snapover-cli.exe ./cmd/s
    Windows ZIP from `dist/`, and the DMGs from `dist/darwin-arm64/` and
    `dist/darwin-amd64/`, then upload the freshly generated `update-*.json` last.
    The directory may still hold older files — do not mix them in. Publish only
-   once all three targets are complete.
+   once all three targets are complete. Use the matching `docs/CHANGELOG.md`
+   section as the release notes and close them with a
+   `Website: https://2fa0.github.io/snapover/` line.
 
 Download URLs in the manifest contain that tag and no other may be used. Keep
 published files of older versions: deltas are generated from them.
