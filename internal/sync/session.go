@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -375,13 +376,12 @@ func (s *Session) readLoop() {
 			s.log.Warn("对端报错", "peer", s.peerID, "msg", msg.Msg)
 			return
 		case wire.TypeText:
-			item, err := textFromWire(payload)
+			id, item, err := textFromWire(payload)
 			if err != nil {
 				s.log.Warn("丢弃文本", "err", err)
 				continue
 			}
 			s.clipboardVersion.Add(1)
-			id := itemIDOf(payload)
 			if !s.queueInbound(len(item.Text), func() { s.deliverItem(id, item) }) {
 				s.respond(wire.TypeAck, wire.Ack{ItemID: id, State: "error", Message: "处理队列已满"})
 			}
@@ -778,31 +778,44 @@ func (a *assembler) finish() (clip.Item, error) {
 	return item, nil
 }
 
-func textFromWire(payload []byte) (clip.Item, error) {
+func textFromWire(payload []byte) (string, clip.Item, error) {
 	var msg wire.Text
 	if err := wire.Unmarshal(payload, &msg); err != nil {
-		return clip.Item{}, err
+		return "", clip.Item{}, err
 	}
-	item, err := clip.FromText(msg.Text)
-	if err != nil {
-		return clip.Item{}, err
+	if msg.Text == "" {
+		return "", clip.Item{}, errors.New("空文本")
+	}
+	if err := clip.CheckTextSize(msg.Text, clip.MaxTextBytes); err != nil {
+		return "", clip.Item{}, err
 	}
 	// Protocol v1 hashes the transmitted bytes. Verify before using the
 	// normalized hash so older peers can still send CRLF text.
-	wireHash := blake3.Sum256([]byte(msg.Text))
+	h := blake3.New()
+	_, _ = h.WriteString(msg.Text)
+	var wireHash [32]byte
+	h.Sum(wireHash[:0])
 	if len(msg.Hash) != 32 || !bytes.Equal(wireHash[:], msg.Hash) {
-		return clip.Item{}, errors.New("文本哈希不一致")
+		return "", clip.Item{}, errors.New("文本哈希不一致")
 	}
-	item.SourceApp = clip.CleanSource(msg.SourceApp)
-	return item, nil
-}
-
-func itemIDOf(payload []byte) string {
-	var probe struct {
-		ItemID string `msgpack:"item_id"`
+	var item clip.Item
+	if !strings.ContainsRune(msg.Text, '\r') {
+		item = clip.Item{
+			Kind:      clip.KindText,
+			Text:      msg.Text,
+			Hash:      wireHash,
+			Size:      len(msg.Text),
+			SourceApp: clip.CleanSource(msg.SourceApp),
+		}
+	} else {
+		var err error
+		item, err = clip.FromText(msg.Text)
+		if err != nil {
+			return "", clip.Item{}, err
+		}
+		item.SourceApp = clip.CleanSource(msg.SourceApp)
 	}
-	_ = wire.Unmarshal(payload, &probe)
-	return probe.ItemID
+	return msg.ItemID, item, nil
 }
 
 func split(b []byte, n int) [][]byte {

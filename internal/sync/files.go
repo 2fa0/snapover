@@ -20,11 +20,11 @@ import (
 
 const fileWait = 60 * time.Second
 
-// Keep the backlog bounded independently of the configurable file limit.
-// Preserve the existing backlog budget when the clipboard default changes.
+// Keep the backlog bounded to one default-sized (20 MiB) unthrottled transfer
+// while preventing stalled disks from accumulating hundreds of MiB in RAM.
 const (
-	fileQueueSize  = (200<<20)/wire.ChunkSize + 4
-	fileQueueBytes = (200 << 20) + fileQueueSize*1024
+	fileQueueSize  = (settings.DefaultMaxFileMB<<20)/wire.ChunkSize + 4
+	fileQueueBytes = (settings.DefaultMaxFileMB << 20) + fileQueueSize*1024
 	fileSendWindow = 8
 )
 
