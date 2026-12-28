@@ -89,6 +89,9 @@ func (a *app) openPicker(atPointer bool, source string) {
 }
 
 func (a *app) openPickerWindow(atPointer bool, width, height int) {
+	if a.entries == nil && a.historyStore() != nil {
+		a.refreshEntries()
+	}
 	a.pickSizeW, a.pickSizeH = width, height
 	a.pickDragW, a.pickDragH = float32(width), float32(height)
 	a.pickResizing = false
@@ -152,6 +155,9 @@ func (a *app) openPickerWindow(atPointer bool, width, height int) {
 		a.pickMutationPending = false
 		if a.editNotePicker {
 			a.cancelEditNote()
+		}
+		if a.win == nil {
+			a.releaseIdleUI()
 		}
 	})
 	a.picker.Show()

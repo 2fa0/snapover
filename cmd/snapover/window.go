@@ -530,6 +530,9 @@ func (a *app) openMainWindow() {
 	if a.win != nil || a.quitting {
 		return
 	}
+	if a.historyStore() != nil {
+		a.refreshEntries()
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:         "Snapover",
 		Width:         960,
@@ -560,6 +563,11 @@ func (a *app) openMainWindow() {
 		a.lsSendPIN = ""
 		a.syncTransferHUD()
 		a.menuBarPreviews = [3]*ui.Bitmap{}
+		a.appBitmaps = nil
+		a.menuIcons = nil
+		a.runningApps = nil
+		a.runningAppsAt = time.Time{}
+		a.histRows = nil
 		a.historySearch.reset()
 		a.shownSource, a.shownEntries = nil, nil
 		// ListState holds its window host, including the closed UI's resources.
@@ -573,10 +581,20 @@ func (a *app) openMainWindow() {
 		if r := a.historyPaste; r != nil && r.picker == nil {
 			a.cancelHistoryPaste()
 		}
-		if a.picker == nil {
-			a.releaseThumbnails()
+		if a.picker == nil && !a.pickerOpening {
+			a.releaseIdleUI()
 		}
 	})
+}
+
+// releaseIdleUI drops UI-only caches when no history window is open and asks
+// the runtime to return freed pages to the OS after the idle cooldown.
+func (a *app) releaseIdleUI() {
+	a.releaseThumbnails()
+	a.entries = nil
+	a.sourceApps = nil
+	a.fileAvailability = nil
+	clip.ReclaimIdleMemory()
 }
 
 // Background work outlives every window. Dispatch state changes through the
@@ -873,7 +891,7 @@ func (a *app) view(c *ui.Context) {
 			}).Padding(0, 0).Grow(1).Changed() {
 				a.confirm = false
 				a.setPage(page)
-				if page == pageFiles && a.lsEnabled && a.lsService != nil {
+				if (page == pageFiles || page == pageDevices) && a.lsEnabled && a.lsService != nil {
 					a.lsService.Refresh()
 				}
 			}
