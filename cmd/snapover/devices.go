@@ -62,7 +62,7 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 	}
 	a.networkSetupHint(c)
 
-	if len(a.devices) > 0 {
+	if len(a.devices) > 0 || a.lsEnabled {
 		a.deviceTopologyCard(c)
 	}
 
@@ -316,19 +316,95 @@ func (a *app) deviceTopologyCard(c *ui.Context) {
 		lineColor = t.Accent.Alpha(0.45)
 	}
 
-	ui.Row(c.Key("device-topology")).AlignSelf(ui.Stretch).Padding(20, 24).Gap(12).
-		Radius(12).Border(1, t.Border).Background(t.Surface).AlignItems(ui.Center).Children(func() {
-		nodeBox("topo-local", platformIcon(localPlatformKey()), a.name, false)
-		ui.Row(c).Grow(1).MinWidth(80).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Height(1.5).Background(lineColor)
-			ui.Row(c).Padding(4, 10).Gap(6).Radius(999).
-				Background(t.Background).Border(1, lineColor).AlignItems(ui.Center).Shrink(0).Children(func() {
-				sidebarStatusDot(c, dotColor, connecting)
-				ui.Text(c, routeText).FontSize(11).FontWeight(500).TextColor(dotColor).SingleLine()
+	ui.Column(c.Key("device-topology")).AlignSelf(ui.Stretch).Padding(20, 24).Gap(16).
+		Radius(12).Border(1, t.Border).Background(t.Surface).Children(func() {
+		if len(a.devices) > 0 {
+			ui.Row(c).AlignSelf(ui.Stretch).Gap(12).AlignItems(ui.Center).Children(func() {
+				nodeBox("topo-local", platformIcon(localPlatformKey()), a.name, false)
+				ui.Row(c).Grow(1).MinWidth(80).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Grow(1).Height(1.5).Background(lineColor)
+					ui.Row(c).Padding(4, 10).Gap(6).Radius(999).
+						Background(t.Background).Border(1, lineColor).AlignItems(ui.Center).Shrink(0).Children(func() {
+						sidebarStatusDot(c, dotColor, connecting)
+						ui.Text(c, routeText).FontSize(11).FontWeight(500).TextColor(dotColor).SingleLine()
+					})
+					ui.Box(c).Grow(1).Height(1.5).Background(lineColor)
+				})
+				nodeBox("topo-peer", platformIcon(peerPlatform), peerName, up)
 			})
-			ui.Box(c).Grow(1).Height(1.5).Background(lineColor)
+		}
+		if a.lsEnabled {
+			if len(a.devices) > 0 {
+				cardDivider(c)
+			}
+			a.localSendTopologyRow(c)
+		}
+	})
+}
+
+func (a *app) localSendTopologyRow(c *ui.Context) {
+	t := c.Theme()
+	hasPeers := len(a.lsPeers) > 0
+	dotColor := t.TextMuted
+	lineColor := t.Border
+	if hasPeers {
+		dotColor = t.Accent
+		lineColor = t.Accent.Alpha(0.45)
+	}
+	ui.Row(c.Key("topo-localsend")).AlignSelf(ui.Stretch).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(124).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Padding(4, 10).Gap(6).Radius(999).
+				Background(t.Background).Border(1, lineColor).AlignItems(ui.Center).Children(func() {
+				sidebarStatusDot(c, dotColor, false)
+				ui.Text(c, "LocalSend").FontSize(11).FontWeight(500).TextColor(dotColor).SingleLine()
+			})
 		})
-		nodeBox("topo-peer", platformIcon(peerPlatform), peerName, up)
+		ui.Box(c).Width(24).Height(1.5).Background(lineColor).Shrink(0)
+		if !hasPeers {
+			ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("未发现附近 LocalSend 设备，请确认在同一局域网且对方版本为 1.9+")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+				if capsulePillButton(c, a.tr("刷新"), false, false).Label(a.tr("刷新附近 LocalSend 设备")).Clicked() && a.lsService != nil {
+					a.lsService.Refresh()
+				}
+			})
+			return
+		}
+		ui.Row(c).Grow(1).MinWidth(0).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
+			for _, peer := range a.lsPeers {
+				p := peer
+				name := p.DisplayName()
+				tip := name
+				if p.IP != "" {
+					tip = name + " · " + p.IP
+				}
+				node := ui.ButtonBase(c.Key("topo-ls-"+p.Info.Fingerprint)).Width(96).
+					Padding(8, 6).Radius(12).Cursor(ui.CursorPointer).Transition(navMotion).
+					Shrink(0).Label(name).Tooltip(tip)
+				if node.Hovered() {
+					node.Background(t.SurfaceHover)
+				}
+				node.Children(func() {
+					ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Column(c).Size(46, 46).Radius(23).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Background(t.Accent.Alpha(0.08)).Border(1.5, t.Accent.Alpha(0.55)).
+							Children(func() {
+								ui.Icon(c, localSendPeerIcon(p)).FontSize(22).TextColor(t.Accent)
+							})
+						ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(t.Text).
+							TextAlign(ui.Center).SingleLine().MaxWidth(84)
+					})
+				})
+				if node.Clicked() {
+					a.selectLocalSendTarget(p.Info.Fingerprint)
+					a.lsHistoryEntry = nil
+					a.setPage(pageFiles)
+					if a.lsService != nil {
+						a.lsService.Refresh()
+					}
+				}
+			}
+		})
 	})
 }
 

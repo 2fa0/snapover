@@ -692,34 +692,84 @@ func localSendPeerIcon(peer localsend.Peer) *ui.SVG {
 }
 
 func (a *app) filesTargetPicker(c *ui.Context, link clipsync.Link, online bool, selected *localsend.Peer, webPhones []webclip.Phone, selectedWeb *webclip.Phone) {
-	if (!online || a.lsHistoryEntry != nil) && len(a.lsPeers) == 0 && len(webPhones) == 0 {
+	t := c.Theme()
+	hasPaired := online && a.lsHistoryEntry == nil
+	hasLS := a.lsEnabled && len(a.lsPeers) > 0
+	hasWeb := a.lsHistoryEntry == nil && len(webPhones) > 0
+	if !hasPaired && !hasLS && !hasWeb {
 		airDropEmptyTargets(c, a.tr("未发现附近 LocalSend 设备，请确认在同一局域网且对方版本为 1.9+"))
 		return
 	}
-	ui.Row(c.Key("ls-targets")).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
-		if online && a.lsHistoryEntry == nil {
+	if hasPaired && !hasLS && !hasWeb {
+		ui.Row(c.Key("ls-targets")).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
 			isSelected := selected == nil && selectedWeb == nil && a.lsTargetFP == "" && a.webTargetID == ""
-			if airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), isSelected) {
+			if airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), t.Success, isSelected) {
 				a.selectLocalSendTarget("")
 			}
-		}
-		if a.lsEnabled {
-			for _, peer := range a.lsPeers {
-				p := peer
-				isSelected := selected != nil && selected.Info.Fingerprint == p.Info.Fingerprint
-				if airDropTargetTile(c, "ls-"+p.Info.Fingerprint, localSendPeerIcon(p), p.DisplayName(), "LocalSend", isSelected) {
-					a.selectLocalSendTarget(p.Info.Fingerprint)
-				}
+		})
+		return
+	}
+
+	renderPairedGroup := func() {
+		ui.Column(c.Key("target-group-paired")).Gap(8).Shrink(0).Children(func() {
+			targetGroupHeader(c, t.Success, "Snapover")
+			isSelected := selected == nil && selectedWeb == nil && a.lsTargetFP == "" && a.webTargetID == ""
+			if airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), t.Success, isSelected) {
+				a.selectLocalSendTarget("")
 			}
-		}
-		if a.lsHistoryEntry == nil {
-			for _, phone := range webPhones {
-				p := phone
-				isSelected := selectedWeb != nil && selectedWeb.ID == p.ID
-				if airDropTargetTile(c, "web-"+p.ID, tabPhoneIcon, p.Address, a.tr("网页访问"), isSelected) {
-					a.selectWebTarget(p.ID)
+		})
+	}
+	renderLocalSendGroup := func() {
+		ui.Column(c.Key("target-group-localsend")).Grow(1).MinWidth(0).Gap(8).Children(func() {
+			targetGroupHeader(c, t.Accent, "LocalSend")
+			ui.Row(c).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
+				for _, peer := range a.lsPeers {
+					p := peer
+					isSelected := selected != nil && selected.Info.Fingerprint == p.Info.Fingerprint
+					if airDropTargetTile(c, "ls-"+p.Info.Fingerprint, localSendPeerIcon(p), p.DisplayName(), "", t.Accent, isSelected) {
+						a.selectLocalSendTarget(p.Info.Fingerprint)
+					}
 				}
+			})
+		})
+	}
+	renderWebGroup := func() {
+		ui.Column(c.Key("target-group-web")).Grow(1).MinWidth(0).Gap(8).Children(func() {
+			targetGroupHeader(c, t.TextMuted, a.tr("网页访问"))
+			ui.Row(c).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
+				for _, phone := range webPhones {
+					p := phone
+					isSelected := selectedWeb != nil && selectedWeb.ID == p.ID
+					if airDropTargetTile(c, "web-"+p.ID, tabPhoneIcon, p.Address, "", t.Accent, isSelected) {
+						a.selectWebTarget(p.ID)
+					}
+				}
+			})
+		})
+	}
+
+	ui.Column(c.Key("ls-targets")).AlignSelf(ui.Stretch).Gap(14).Children(func() {
+		if hasPaired || hasLS {
+			ui.Row(c).AlignSelf(ui.Stretch).Gap(16).AlignItems(ui.Start).Children(func() {
+				if hasPaired {
+					renderPairedGroup()
+				}
+				if hasPaired && hasLS {
+					ui.Box(c).Width(1).AlignSelf(ui.Stretch).Background(t.Border).Shrink(0)
+				}
+				if hasLS {
+					renderLocalSendGroup()
+				} else if hasPaired && hasWeb {
+					ui.Box(c).Width(1).AlignSelf(ui.Stretch).Background(t.Border).Shrink(0)
+					renderWebGroup()
+				}
+			})
+		}
+		if hasWeb && (!hasPaired || hasLS) {
+			if hasPaired || hasLS {
+				cardDivider(c)
 			}
+			renderWebGroup()
 		}
 	})
 }

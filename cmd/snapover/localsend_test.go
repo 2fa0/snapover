@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/2fa0/snapover/internal/lan"
 	"github.com/2fa0/snapover/internal/localsend"
 	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo/ui"
@@ -34,6 +35,43 @@ func TestLocalSendSettingsCard(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("enabled LocalSend settings missing %q", want)
 		}
+	}
+}
+
+func TestLocalSendDevicesCardOnConnectionsPage(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.page = pageDevices
+	view := func(c *ui.Context) { a.devicesPage(c, clipsync.PendingPair{}, false) }
+	tt := ui.NewTester(view, 960, 1200)
+	if tt.HasText("LocalSend") {
+		t.Fatal("disabled LocalSend should not show LocalSend topology")
+	}
+	a.lsEnabled = true
+	tt.Frame()
+	if !tt.HasText("LocalSend") || !tt.HasText("刷新") {
+		t.Fatal("enabled LocalSend should show empty LocalSend topology row with refresh")
+	}
+	a.lsPeers = []localsend.Peer{
+		{
+			Info: localsend.DeviceInfo{
+				Alias:       "Pocket Phone",
+				Fingerprint: "fp-phone-2",
+				DeviceModel: "iPhone",
+				Port:        53317,
+				Protocol:    "https",
+			},
+			IP: "192.168.1.42",
+		},
+	}
+	tt.Frame()
+	if !tt.HasText("Pocket Phone") {
+		t.Fatal("topology missing discovered LocalSend device")
+	}
+	if err := tt.Click("Pocket Phone"); err != nil {
+		t.Fatal(err)
+	}
+	if a.page != pageFiles || a.lsTargetFP != "fp-phone-2" {
+		t.Fatalf("clicked LocalSend node: page=%q target=%q", a.page, a.lsTargetFP)
 	}
 }
 
@@ -63,6 +101,45 @@ func TestLocalSendFilesTargetPicker(t *testing.T) {
 	}
 	if !tt.HasText("发送") {
 		t.Fatal("filesView should enable send when LocalSend peer is selected")
+	}
+}
+
+func TestFilesTargetPickerGroupsSnapoverAndLocalSend(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.lsEnabled = true
+	a.lsPeers = []localsend.Peer{
+		{
+			Info: localsend.DeviceInfo{
+				Alias:       "Pocket Phone",
+				Fingerprint: "fp-phone-1",
+				Port:        53317,
+				Protocol:    "https",
+			},
+			IP: "192.168.1.25",
+		},
+	}
+	link := clipsync.Link{
+		ID:       "peer-1",
+		Name:     "Desk PC",
+		Platform: "windows",
+		Route:    lan.RouteLAN,
+	}
+	view := func(c *ui.Context) {
+		a.filesTargetPicker(c, link, true, a.findLocalSendPeer(a.lsTargetFP), nil, nil)
+	}
+	tt := ui.NewTester(view, 720, 240)
+	for _, want := range []string{"Snapover", "Desk PC", "局域网", "LocalSend", "Pocket Phone"} {
+		if !tt.HasText(want) {
+			t.Fatalf("grouped target picker missing %q", want)
+		}
+	}
+	clickInterface(t, tt, "Pocket Phone")
+	if a.lsTargetFP != "fp-phone-1" {
+		t.Fatalf("expected LocalSend target selected, got %q", a.lsTargetFP)
+	}
+	clickInterface(t, tt, "Desk PC")
+	if a.lsTargetFP != "" {
+		t.Fatalf("expected paired Snapover target selected, got %q", a.lsTargetFP)
 	}
 }
 

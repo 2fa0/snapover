@@ -119,7 +119,7 @@ func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, ls
 				a.filesTargetPicker(c, link, online, lsPeer, webPhones, webPhone)
 			case pairedTarget:
 				ui.Row(c).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
-					airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), true)
+					airDropTargetTile(c, "target-paired", platformIcon(link.Platform), a.displayName(link.Name, link.ID), a.tr(link.Route.Label()), t.Success, true)
 				})
 			default:
 				airDropEmptyTargets(c, a.tr("未连接设备"))
@@ -136,13 +136,21 @@ func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, ls
 	})
 }
 
-func airDropTargetTile(c *ui.Context, key string, icon *ui.SVG, name, badge string, selected bool) bool {
+func targetGroupHeader(c *ui.Context, dotColor ui.Color, title string) {
+	t := c.Theme()
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		sidebarStatusDot(c, dotColor, false)
+		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+	})
+}
+
+func airDropTargetTile(c *ui.Context, key string, icon *ui.SVG, name, badge string, accent ui.Color, selected bool) bool {
 	t := c.Theme()
 	tile := ui.ButtonBase(c.Key(key)).Label(name).Tooltip(name).
 		Width(108).Padding(12, 8).Radius(12).Cursor(ui.CursorPointer).Transition(navMotion)
 	switch {
 	case selected:
-		tile.Background(t.Accent.Alpha(0.08))
+		tile.Background(accent.Alpha(0.08))
 	case tile.Hovered():
 		tile.Background(t.SurfaceHover)
 	}
@@ -152,8 +160,8 @@ func airDropTargetTile(c *ui.Context, key string, icon *ui.SVG, name, badge stri
 				AlignItems(ui.Center).Justify(ui.Center).Transition(navMotion)
 			iconColor := t.TextMuted
 			if selected {
-				avatar.Background(t.Accent.Alpha(0.14)).Border(2, t.Accent)
-				iconColor = t.Accent
+				avatar.Background(accent.Alpha(0.14)).Border(2, accent)
+				iconColor = accent
 			} else {
 				avatar.Background(t.Background).Border(1, t.Border)
 			}
@@ -168,7 +176,7 @@ func airDropTargetTile(c *ui.Context, key string, icon *ui.SVG, name, badge stri
 			if badge != "" {
 				badgeColor := t.TextMuted
 				if selected {
-					badgeColor = t.Accent
+					badgeColor = accent
 				}
 				ui.Text(c, badge).FontSize(11).TextColor(badgeColor).TextAlign(ui.Center).SingleLine()
 			}
