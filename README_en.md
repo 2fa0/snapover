@@ -21,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://2fa0.github.io/snapover/"><img src="https://img.shields.io/badge/website-2fa0.github.io-2ea44f?style=flat-square" alt="Website" /></a>
   <a href="https://github.com/2fa0/snapover/releases"><img src="https://img.shields.io/github/v/release/2fa0/snapover?style=flat-square&color=blue" alt="Release" /></a>
   <img src="https://img.shields.io/badge/macOS%2013%2B-000000?style=flat-square&logo=apple" alt="macOS 13+" />
   <img src="https://img.shields.io/badge/Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
