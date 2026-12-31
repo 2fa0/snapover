@@ -287,7 +287,12 @@ func (s *Session) finishFileClipboard(current *fileReceive, archive string) erro
 }
 
 func (f *fileReceive) abort() {
-	f.file.Abort()
+	if f.folder != nil {
+		f.folder.Abort()
+	}
+	if f.file != nil {
+		f.file.Abort()
+	}
 	if f.clipboard != nil {
 		f.clipboard.lease.Release(false)
 	}

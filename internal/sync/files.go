@@ -44,6 +44,12 @@ func (s *Session) queueFileFrame(typ byte, payload []byte) bool {
 			s.fileCancelID.Store(&cancel.ItemID)
 		}
 	}
+	if typ == wire.TypeFolderBegin {
+		var begin wire.FolderBegin
+		if wire.Unmarshal(payload, &begin) == nil && begin.ItemID != "" && len(begin.ItemID) <= 64 {
+			s.fileActive.Store(true)
+		}
+	}
 	if typ == wire.TypeFileBegin {
 		var begin wire.FileBegin
 		if wire.Unmarshal(payload, &begin) == nil && begin.ItemID != "" && len(begin.ItemID) <= 64 {
@@ -522,16 +528,48 @@ func (s *Session) waitFileResult(ctx context.Context, results <-chan wire.FileRe
 type fileReceive struct {
 	id, name          string
 	file              *filetransfer.Incoming
+	folder            *filetransfer.IncomingFolder
 	updated, notified time.Time
 	clipboard         *clipboardReceive
 	resumable         bool
 }
 
+func (f *fileReceive) done() int64 {
+	if f.folder != nil {
+		return f.folder.TotalWritten
+	}
+	if f.file != nil {
+		return f.file.Written
+	}
+	return 0
+}
+
+func (f *fileReceive) total() int64 {
+	if f.folder != nil {
+		return f.folder.TotalSize
+	}
+	if f.file != nil {
+		return f.file.Size
+	}
+	return 0
+}
+
 func (s *Session) fileNotice(f *fileReceive, state, path, message string) {
-	if s.onFile == nil || f == nil || f.file == nil {
+	if s.onFile == nil || f == nil || (f.file == nil && f.folder == nil) {
 		return
 	}
-	s.onFile(Notice{Kind: NoticeFile, ItemID: f.id, FileName: f.name, FileState: state, FilePath: path, FileDone: f.file.Written, FileTotal: f.file.Size, Message: message, FileClipboard: f.clipboard != nil})
+	s.onFile(Notice{
+		Kind:          NoticeFile,
+		ItemID:        f.id,
+		FileName:      f.name,
+		FileState:     state,
+		FilePath:      path,
+		FileDone:      f.done(),
+		FileTotal:     f.total(),
+		Message:       message,
+		FileClipboard: f.clipboard != nil,
+		FileIsFolder:  f.folder != nil,
+	})
 }
 
 func (s *Session) rejectFile(id, message string) {
@@ -544,6 +582,9 @@ func (s *Session) receiveFile(typ byte, payload []byte, current *fileReceive) *f
 
 func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (received *fileReceive) {
 	typ, payload := frame.typ, frame.payload
+	if typ == wire.TypeFolderBegin || typ == wire.TypeFolderEntry || typ == wire.TypeFolderChunk || typ == wire.TypeFolderEnd {
+		return s.receiveFolderFrame(frame, current)
+	}
 	if typ == wire.TypeFileBegin {
 		var b wire.FileBegin
 		if wire.Unmarshal(payload, &b) != nil || b.ItemID == "" || len(b.ItemID) > 64 {
@@ -569,7 +610,7 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 				}
 			}()
 			if previous, saved := s.resumeFiles.take(s.resumePeer, b.ItemID); previous != nil {
-				if previous.name != b.Name || previous.file.Size != b.TotalSize {
+				if previous.file == nil || previous.name != b.Name || previous.file.Size != b.TotalSize {
 					previous.abort()
 					s.fileActive.Store(false)
 					s.rejectFile(b.ItemID, "续传文件已改变")
@@ -664,6 +705,20 @@ func (s *Session) receiveFileFrame(frame fileFrame, current *fileReceive) (recei
 			}
 		}
 		return nil
+	}
+	if current != nil && current.folder != nil {
+		if typ == wire.TypeFileCancel {
+			var cancel wire.ImageEnd
+			if wire.Unmarshal(payload, &cancel) != nil || cancel.ItemID != current.id {
+				return current
+			}
+			current.abort()
+			s.fileActive.Store(false)
+			s.respond(wire.TypeFileResult, wire.FileResult{ItemID: current.id, State: "cancelled"})
+			s.fileNotice(current, "error", "", "对方已停止发送，请重新发送")
+			return nil
+		}
+		return current
 	}
 	var err error
 	switch typ {

@@ -49,6 +49,9 @@ type Session struct {
 
 	mu                       sync.Mutex
 	writeMu                  sync.Mutex
+	writeCond                *sync.Cond
+	writeBusy                bool
+	ctrlWaiting              int
 	closed                   bool
 	queuedBytes              int
 	lastRecv                 time.Time
@@ -56,6 +59,7 @@ type Session struct {
 	once                     sync.Once
 	fileSupported            bool
 	fileResumeSupported      bool
+	folderSupported          bool
 	fileCancelID             atomic.Pointer[string]
 	resumeFiles              *resumeFiles
 	resumePeer               string
@@ -344,7 +348,8 @@ func (s *Session) readLoop() {
 		s.lastRecv = time.Now()
 		s.mu.Unlock()
 		switch typ {
-		case wire.TypeFileBegin, wire.TypeFileChunk, wire.TypeFileEnd, wire.TypeFileCancel:
+		case wire.TypeFileBegin, wire.TypeFileChunk, wire.TypeFileEnd, wire.TypeFileCancel,
+			wire.TypeFolderBegin, wire.TypeFolderEntry, wire.TypeFolderChunk, wire.TypeFolderEnd:
 			if !s.queueFileFrame(typ, payload) {
 				s.log.Warn("文件接收队列超出限制，关闭连接", "peer", s.peerID)
 				return
@@ -643,6 +648,35 @@ func (s *Session) drainResponses() error {
 	}
 }
 
+func isBulkFrame(typ byte) bool {
+	return typ == wire.TypeFileChunk || typ == wire.TypeFolderChunk || typ == wire.TypeImageChunk
+}
+
+func (s *Session) acquireWrite(typ byte) func() {
+	bulk := isBulkFrame(typ)
+	s.writeMu.Lock()
+	if s.writeCond == nil {
+		s.writeCond = sync.NewCond(&s.writeMu)
+	}
+	if !bulk {
+		s.ctrlWaiting++
+	}
+	for s.writeBusy || (bulk && s.ctrlWaiting > 0) {
+		s.writeCond.Wait()
+	}
+	if !bulk {
+		s.ctrlWaiting--
+	}
+	s.writeBusy = true
+	s.writeMu.Unlock()
+	return func() {
+		s.writeMu.Lock()
+		s.writeBusy = false
+		s.writeCond.Broadcast()
+		s.writeMu.Unlock()
+	}
+}
+
 func (s *Session) write(typ byte, v any) error {
 	s.mu.Lock()
 	closed := s.closed
@@ -652,8 +686,16 @@ func (s *Session) write(typ byte, v any) error {
 	}
 	// Do not hold s.mu across the write. Close must be able to close the
 	// connection while a write is blocked, or the two goroutines deadlock.
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	// Control frames (ping/pong/ack/file results/cancel/text) cut ahead of
+	// queued bulk chunks so large transfers do not cause head-of-line stalls.
+	release := s.acquireWrite(typ)
+	defer release()
+	s.mu.Lock()
+	closed = s.closed
+	s.mu.Unlock()
+	if closed {
+		return io.ErrClosedPipe
+	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	return wire.WriteMsg(s.conn, typ, v)
 }

@@ -24,23 +24,27 @@ const (
 
 	Proto uint16 = 1
 
-	TypeHello      byte = 1
-	TypeText       byte = 2
-	TypeImageBegin byte = 3
-	TypeImageChunk byte = 4
-	TypeImageEnd   byte = 5
-	TypeAck        byte = 6
-	TypePing       byte = 7
-	TypePong       byte = 8
-	TypeError      byte = 9
-	TypeFileBegin  byte = 10
-	TypeFileChunk  byte = 11
-	TypeFileEnd    byte = 12
-	TypeFileResult byte = 13
-	TypeFileCancel byte = 14
-	TypePairState  byte = 15
-	TypePairChoice byte = 16
-	TypePairReady  byte = 17
+	TypeHello       byte = 1
+	TypeText        byte = 2
+	TypeImageBegin  byte = 3
+	TypeImageChunk  byte = 4
+	TypeImageEnd    byte = 5
+	TypeAck         byte = 6
+	TypePing        byte = 7
+	TypePong        byte = 8
+	TypeError       byte = 9
+	TypeFileBegin   byte = 10
+	TypeFileChunk   byte = 11
+	TypeFileEnd     byte = 12
+	TypeFileResult  byte = 13
+	TypeFileCancel  byte = 14
+	TypePairState   byte = 15
+	TypePairChoice  byte = 16
+	TypePairReady   byte = 17
+	TypeFolderBegin byte = 18
+	TypeFolderEntry byte = 19
+	TypeFolderChunk byte = 20
+	TypeFolderEnd   byte = 21
 )
 
 type Hello struct {
@@ -61,6 +65,8 @@ const FileClipboardCapability = "file-clipboard-v1"
 const PairCapability = "pair-confirm-v1"
 
 const ClipboardResultCapability = "clipboard-result-v1"
+
+const FolderCapability = "folder-transfer-v1"
 
 type PairState struct {
 	Trusted bool `msgpack:"trusted"`
@@ -91,10 +97,44 @@ type FileEnd struct {
 }
 
 type FileResult struct {
-	Offset  int64  `msgpack:"offset,omitempty"`
-	ItemID  string `msgpack:"item_id"`
-	State   string `msgpack:"state"` // ready, chunk, complete, error, cancelled, unknown
-	Message string `msgpack:"message,omitempty"`
+	Offset     int64  `msgpack:"offset,omitempty"`
+	EntryIndex int    `msgpack:"entry_index,omitempty"`
+	ItemID     string `msgpack:"item_id"`
+	State      string `msgpack:"state"` // ready, entry, chunk, entry_done, complete, error, cancelled, unknown
+	Message    string `msgpack:"message,omitempty"`
+}
+
+type FolderBegin struct {
+	Resumable  bool   `msgpack:"resumable,omitempty"`
+	ItemID     string `msgpack:"item_id"`
+	Name       string `msgpack:"name"`
+	TotalSize  int64  `msgpack:"total_size"`
+	TotalCount int    `msgpack:"total_count"`
+}
+
+type FolderEntry struct {
+	ItemID    string `msgpack:"item_id"`
+	Index     int    `msgpack:"index"`
+	Path      string `msgpack:"path"`
+	Directory bool   `msgpack:"directory"`
+	Size      int64  `msgpack:"size,omitempty"`
+	Exec      bool   `msgpack:"exec,omitempty"`
+	ModTime   int64  `msgpack:"mod_time,omitempty"`
+}
+
+type FolderChunk struct {
+	ItemID string `msgpack:"item_id"`
+	Index  int    `msgpack:"index"`
+	Offset int64  `msgpack:"offset"`
+	Data   []byte `msgpack:"data,omitempty"`
+	Hash   []byte `msgpack:"hash,omitempty"`
+}
+
+type FolderEnd struct {
+	ItemID     string `msgpack:"item_id"`
+	TotalCount int    `msgpack:"total_count"`
+	TotalSize  int64  `msgpack:"total_size"`
+	Hash       []byte `msgpack:"hash"`
 }
 
 type Text struct {

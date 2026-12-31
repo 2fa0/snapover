@@ -716,6 +716,9 @@ func (e *Engine) attachPeer(ctx context.Context, conn *tls.Conn, weDialed bool, 
 		if cap == wire.FileCapability {
 			sess.fileSupported = true
 		}
+		if cap == wire.FolderCapability {
+			sess.folderSupported = true
+		}
 		if cap == wire.FileClipboardCapability {
 			sess.fileClipboardSupported = true
 		}
@@ -750,7 +753,7 @@ func (e *Engine) attachPeer(ctx context.Context, conn *tls.Conn, weDialed bool, 
 	if paired {
 		e.pairingUntil = time.Time{}
 	}
-	adopted := e.adopt(sess, Link{SessionID: sess.sessionID, ID: peer.id, Name: hello.Name, Platform: hello.Platform, Addr: addr, FileTransfer: sess.fileSupported, Route: route})
+	adopted := e.adopt(sess, Link{SessionID: sess.sessionID, ID: peer.id, Name: hello.Name, Platform: hello.Platform, Addr: addr, FileTransfer: sess.fileSupported, FolderTransfer: sess.folderSupported, FileClipboard: sess.fileClipboardSupported, Route: route})
 	e.authMu.Unlock()
 	if !adopted {
 		e.Log.Info("关掉重复连接", "peer", peer.id, "dialed", weDialed)
@@ -784,7 +787,7 @@ func (e *Engine) handshake(conn *tls.Conn) (*identityResult, wire.Hello, error) 
 		Proto:        wire.Proto,
 		Fingerprint:  e.Fingerprint,
 		ListenPort:   e.ListenPort,
-		Capabilities: []string{wire.FileResumeCapability, wire.FileCapability, wire.PairCapability, wire.ClipboardResultCapability, wire.FileClipboardCapability},
+		Capabilities: []string{wire.FileResumeCapability, wire.FileCapability, wire.FolderCapability, wire.PairCapability, wire.ClipboardResultCapability, wire.FileClipboardCapability},
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- wire.WriteMsg(conn, wire.TypeHello, hello) }()

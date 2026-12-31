@@ -38,6 +38,7 @@ type Notice struct {
 	FileTotal      int64
 	FileClipboard  bool
 	FileSending    bool
+	FileIsFolder   bool
 	ClipboardState string
 	SessionID      string
 	Route          lan.Route
@@ -48,13 +49,15 @@ type Notice struct {
 
 // Link is the peer of the live session, if there is one.
 type Link struct {
-	SessionID    string
-	ID           string
-	Name         string
-	Platform     string
-	Addr         string
-	FileTransfer bool
-	Route        lan.Route
+	SessionID      string
+	ID             string
+	Name           string
+	Platform       string
+	Addr           string
+	FileTransfer   bool
+	FolderTransfer bool
+	FileClipboard  bool
+	Route          lan.Route
 }
 
 func (e *Engine) notify(n Notice) error {
