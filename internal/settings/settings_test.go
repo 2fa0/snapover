@@ -295,3 +295,25 @@ func TestThemePaletteDefaultsAndNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestWebAccessSegmentTrimmedAndPreserved(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"web_access_segment":"  en0/192.168.1.0/24  "}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Values.WebAccessSegment != "en0/192.168.1.0/24" {
+		t.Fatalf("loaded segment = %q", f.Values.WebAccessSegment)
+	}
+	f.Values.WebAccessSegment = "  wlan0/10.0.0.0/24\t"
+	if err := f.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(dir)
+	if err != nil || reloaded.Values.WebAccessSegment != "wlan0/10.0.0.0/24" {
+		t.Fatalf("reloaded segment = %+v, %v", reloaded, err)
+	}
+}

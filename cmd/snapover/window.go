@@ -292,6 +292,7 @@ type app struct {
 	pickupWin    *mygo.Window
 	pickupCancel context.CancelFunc
 	webLang      atomic.Value // language snapshot for HTTP handlers
+	webSegment   atomic.Value // preferred lan.SegmentKey for phone access
 	webAccess    *webclip.Service
 	webEnabled   bool
 	webReceive   bool

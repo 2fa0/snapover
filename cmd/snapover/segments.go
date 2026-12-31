@@ -154,6 +154,10 @@ func (a *app) setDiscovery(sel discovery.Selection) {
 	if a.engine != nil && a.engine.Log != nil {
 		a.engine.Log.Info("更新广播网段", "all", sel.All(), "nets", sel.Nets)
 	}
+	// A saved adapter may be offline, in which case discovery still selects the address.
+	if a.webWin != nil && a.webAccess != nil && a.webAccess.Address() != a.webAddress {
+		a.openWebAccessQR()
+	}
 }
 
 func (a *app) syncSegmentChecks(rows []segmentRow, sel discovery.Selection) {

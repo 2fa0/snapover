@@ -151,6 +151,12 @@ func (a *app) openFilePickup(paths []string) bool {
 
 func (a *app) showPickup(opts webclip.Options) {
 	a.closePickup()
+	if opts.AllowSegment == nil {
+		opts.AllowSegment = a.allowWebSegment
+	}
+	if opts.PreferredSegment == nil {
+		opts.PreferredSegment = a.preferredWebSegment
+	}
 	ctx, cancel := context.WithTimeout(a.root, 5*time.Minute)
 	service := webclip.New(opts)
 	a.pickupCancel = cancel

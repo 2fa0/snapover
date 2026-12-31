@@ -7,9 +7,11 @@ import (
 	"image/draw"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/history"
+	"github.com/2fa0/snapover/internal/lan"
 	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -126,6 +128,9 @@ func (a *app) initWebAccess() {
 		return
 	}
 	a.webLang.Store(a.lang())
+	if a.cfg != nil {
+		a.webSegment.Store(a.cfg.Values.WebAccessSegment)
+	}
 	a.webAccess = webclip.New(webclip.Options{
 		Source:       webSource{a: a},
 		ListChanged:  func() <-chan struct{} { return a.historyStore().ListChanged() },
@@ -141,8 +146,71 @@ func (a *app) initWebAccess() {
 		Log:  a.engine.Log,
 		Lang: func() string { return a.webLang.Load().(string) },
 		// A connecting phone changes the settings row, so redraw it.
-		OnSessions: func(int) { a.update(func() {}) },
+		OnSessions:       func(int) { a.update(func() {}) },
+		AllowSegment:     a.allowWebSegment,
+		PreferredSegment: a.preferredWebSegment,
 	})
+}
+
+func (a *app) allowWebSegment(addr lan.Addr) bool {
+	return a.currentDiscoveryScope().Allows(lan.SegmentKey(addr))
+}
+
+func (a *app) preferredWebSegment() string {
+	loaded := a.webSegment.Load()
+	if loaded == nil {
+		return ""
+	}
+	return loaded.(string)
+}
+
+type webAccessSegmentOption struct {
+	key   string
+	label string
+}
+
+func webAccessSegmentOptions(addrs []lan.Addr) []webAccessSegmentOption {
+	seen := make(map[string]bool, len(addrs))
+	out := make([]webAccessSegmentOption, 0, len(addrs))
+	for _, addr := range addrs {
+		if addr.Virtual || addr.IP.To4() == nil || addr.IP.IsLoopback() {
+			continue
+		}
+		key := lan.SegmentKey(addr)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		label := addr.IP.String()
+		if addr.Name != "" {
+			label += " · " + addr.Name
+		}
+		out = append(out, webAccessSegmentOption{key: key, label: label})
+	}
+	return out
+}
+
+func (a *app) setWebAccessSegment(key string) {
+	if a.cfg == nil {
+		return
+	}
+	key = strings.TrimSpace(key)
+	previous := a.cfg.Values.WebAccessSegment
+	if previous == key {
+		a.webError = ""
+		return
+	}
+	a.cfg.Values.WebAccessSegment = key
+	if err := a.cfg.Save(); err != nil {
+		a.cfg.Values.WebAccessSegment = previous
+		a.webError = "保存设置失败，请检查数据目录权限后重试"
+		return
+	}
+	a.webSegment.Store(key)
+	a.webError = ""
+	if a.webWin != nil {
+		a.openWebAccessQR()
+	}
 }
 
 // startWebAccess binds the page listener. It lives with the other LAN
@@ -159,6 +227,7 @@ func (a *app) startWebAccess() {
 	}
 	a.webCancel = cancel
 	a.webError = ""
+	a.refreshTray()
 }
 
 func (a *app) stopWebAccess() {
@@ -178,6 +247,11 @@ func (a *app) stopWebAccess() {
 		a.webWin.Close()
 		a.webWin = nil
 	}
+	a.refreshTray()
+}
+
+func (a *app) webAccessActive() bool {
+	return !a.standalone && !a.privacyMode && a.webEnabled && a.webAccess != nil && a.webAccess.Running()
 }
 
 func (a *app) applyWebAccessToggle() {
@@ -191,12 +265,14 @@ func (a *app) applyWebAccessToggle() {
 		a.cfg.Values.WebAccessEnabled = false
 		a.webEnabled = false
 		a.webError = "保存设置失败，请检查数据目录权限后重试"
+		a.refreshTray()
 		return
 	}
 	a.webError = ""
 	if enabled {
 		a.startWebAccess()
 	}
+	a.refreshTray()
 }
 
 func (a *app) webAccessSettings(c *ui.Context) {
@@ -221,8 +297,10 @@ func (a *app) webAccessSettings(c *ui.Context) {
 		cardDivider(c)
 	}
 	address := ""
+	var addrs []lan.Addr
 	if a.webAccess != nil {
-		address = a.webAccess.Address()
+		addrs = a.webAccess.PhysicalAddrs()
+		address = a.webAccess.AddressFor(addrs)
 	}
 	settingRow(c, a.tr("地址"), "", func() {
 		if address == "" {
@@ -230,6 +308,29 @@ func (a *app) webAccessSettings(c *ui.Context) {
 			return
 		}
 		ui.Text(c, address).Selectable().FontSize(13)
+		options := webAccessSegmentOptions(addrs)
+		saved := a.preferredWebSegment()
+		if len(options) > 1 || saved != "" {
+			ui.Button(c, a.trf("切换", "Switch")).Label(a.trf("选择手机访问网卡", "Choose phone access adapter")).PopoverMenuButton(func(m *ui.Menu) {
+				if m.Item(a.trf("自动", "Auto")).Checked(saved == "").Chosen() {
+					a.setWebAccessSegment("")
+				}
+				m.Separator()
+				matched := false
+				for _, opt := range options {
+					checked := saved == opt.key
+					if checked {
+						matched = true
+					}
+					if m.Item(opt.label).Checked(checked).Chosen() {
+						a.setWebAccessSegment(opt.key)
+					}
+				}
+				if saved != "" && !matched {
+					m.Item(saved + " · " + a.tr("离线")).Checked(true).Disabled(true)
+				}
+			})
+		}
 		if ui.Button(c, a.tr("二维码")).Label(a.tr("显示手机扫码的二维码")).Clicked() {
 			a.openWebAccessQR()
 		}
@@ -274,7 +375,7 @@ func (a *app) webAccessSettings(c *ui.Context) {
 }
 
 func (a *app) webPhones() []webclip.Phone {
-	if !a.webEnabled || a.privacyMode || a.standalone || a.webAccess == nil || !a.webAccess.Running() {
+	if !a.webAccessActive() {
 		return nil
 	}
 	return a.webAccess.Phones()
@@ -347,23 +448,38 @@ func (a *app) offerPhoneFile(id string) {
 // openWebAccessQR issues a fresh one-time code and shows it. The code in the
 // address expires, so reopening this window always mints a new one.
 func (a *app) openWebAccessQR() {
+	fail := func(msg string) {
+		a.webError = msg
+		a.webQR = nil
+		a.webAddress = ""
+		a.notify(toastFailure, msg)
+		if a.webWin != nil {
+			a.webWin.Invalidate()
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}
 	if a.webAccess == nil || !a.webAccess.Running() {
-		a.webError = "网页访问没有在运行"
-		a.update(func() {})
+		fail("网页访问没有在运行")
+		return
+	}
+	// Check address before issuing a token so an offline refresh does not wipe
+	// an existing token when no LAN IPv4 address is available.
+	address := a.webAccess.Address()
+	if address == "" {
+		fail("没有可用的局域网 IPv4 地址")
 		return
 	}
 	token := a.webAccess.IssueToken()
-	address := a.webAccess.Address()
-	if token == "" || address == "" {
-		a.webError = "无法生成二维码"
-		a.update(func() {})
+	if token == "" {
+		fail("无法生成二维码")
 		return
 	}
 	url := address + "/#t=" + token
 	code, err := qr.Encode(url, qr.M)
 	if err != nil {
-		a.webError = a.tr("无法生成二维码：") + err.Error()
-		a.update(func() {})
+		fail(a.tr("无法生成二维码：") + err.Error())
 		return
 	}
 	a.webAddress = address
@@ -377,9 +493,9 @@ func (a *app) openWebAccessQR() {
 	a.webWin = mygo.NewWindow(a.placeOnWorkingDisplay(mygo.WindowOptions{
 		Title:     a.tr("手机访问 · Snapover"),
 		Width:     320,
-		Height:    430,
+		Height:    396,
 		MinWidth:  280,
-		MinHeight: 380,
+		MinHeight: 350,
 		Content:   appView(a.webAccessView),
 	}))
 	win := a.webWin
@@ -420,9 +536,8 @@ func qrBitmap(code *qr.Code) *ui.Bitmap { return ui.NewBitmap(qrImage(code)) }
 
 func (a *app) webAccessView(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Padding(24).Gap(18).
+	ui.Column(c).Fill().Background(t.Background).Padding(24).Gap(16).
 		Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.tr("用手机相机扫描")).FontSize(15).FontWeight(600)
 		if a.webQR != nil {
 			// The code stays black on white whatever the app theme is, and the
 			// one-time token lives only in the image, never as selectable text.
@@ -430,8 +545,12 @@ func (a *app) webAccessView(c *ui.Context) {
 				Background(ui.RGB(255, 255, 255)).Children(func() {
 				ui.Image(c, a.webQR).Size(200, 200).Shrink(0).Fit(ui.Contain)
 			})
+		} else if a.webError != "" {
+			errorMessage(c, a.tr(a.webError))
 		}
-		ui.Text(c, a.webAddress).Selectable().FontSize(12).TextColor(t.TextMuted)
+		if a.webAddress != "" {
+			ui.Text(c, a.webAddress).Selectable().FontSize(12).TextColor(t.TextMuted)
+		}
 		if ui.Button(c, a.tr("刷新二维码")).Label(a.tr("重新生成二维码")).Clicked() {
 			a.openWebAccessQR()
 		}

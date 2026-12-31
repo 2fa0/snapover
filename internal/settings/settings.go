@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/2fa0/snapover/internal/atomicfile"
 )
@@ -94,6 +95,7 @@ type Values struct {
 	LocalSendRequirePIN  bool   `json:"localsend_require_pin,omitempty"`
 	LocalSendDisableText bool   `json:"localsend_disable_text,omitempty"`
 	WebAccessEnabled     bool   `json:"web_access_enabled,omitempty"`
+	WebAccessSegment     string `json:"web_access_segment,omitempty"`
 	PickerShortcut       string `json:"picker_shortcut,omitempty"`
 	PickerWidth          int    `json:"picker_width,omitempty"`
 	PickerHeight         int    `json:"picker_height,omitempty"`
@@ -154,6 +156,7 @@ func Load(dataDir string) (*File, error) {
 	f.Values.Theme = normalizeTheme(f.Values.Theme)
 	f.Values.LightTheme = normalizeLightTheme(f.Values.LightTheme)
 	f.Values.DarkTheme = normalizeDarkTheme(f.Values.DarkTheme)
+	f.Values.WebAccessSegment = strings.TrimSpace(f.Values.WebAccessSegment)
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
 	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
@@ -181,6 +184,7 @@ func (f *File) Save() error {
 	f.Values.Theme = normalizeTheme(f.Values.Theme)
 	f.Values.LightTheme = normalizeLightTheme(f.Values.LightTheme)
 	f.Values.DarkTheme = normalizeDarkTheme(f.Values.DarkTheme)
+	f.Values.WebAccessSegment = strings.TrimSpace(f.Values.WebAccessSegment)
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
 	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)

@@ -550,6 +550,13 @@ Turn on **Settings → Phone & Sharing → Phone Access → Web Access**, press
 clipboard history: text can be copied, images saved, files downloaded. Nothing
 needs to be installed on the phone.
 
+If several physical subnets are available, use **Switch** beside the address to
+choose an adapter and subnet for QR codes, including temporary pickups. In
+**Auto** mode or when the saved subnet is offline, Snapover prefers the selected
+discovery subnets and falls back to other physical subnets if none match.
+This choice affects the displayed address and QR codes only. It does not
+restrict which interfaces the service listens on.
+
 After scanning, choose **Add to Home Screen** in the browser menu. Some browsers
 only create a shortcut over LAN HTTP. Keep web access running on the computer.
 History is unavailable offline. If the home screen app has a separate session,

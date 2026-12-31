@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/history"
+	"github.com/2fa0/snapover/internal/lan"
 	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
@@ -59,6 +61,82 @@ func TestWebAccessTogglePersists(t *testing.T) {
 	a.applyWebAccessToggle()
 	if a.cfg.Values.WebAccessEnabled {
 		t.Fatal("disabling web access was not saved")
+	}
+}
+
+func TestWebAccessSegmentPersists(t *testing.T) {
+	a := interfaceTestApp(t)
+	key := "hotspot0/192.168.137.0/24"
+	a.setWebAccessSegment("  " + key + "  ")
+	if a.cfg.Values.WebAccessSegment != key || a.preferredWebSegment() != key {
+		t.Fatalf("saved segment = %q / %q, want %q", a.cfg.Values.WebAccessSegment, a.preferredWebSegment(), key)
+	}
+	// Repeating the same segment is a no-op and does not fail even if disk is unwritable.
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origPath := a.cfg.Path
+	a.cfg.Path = filepath.Join(blocked, "settings.json")
+	a.setWebAccessSegment(key)
+	if a.webError != "" {
+		t.Fatalf("unchanged segment should not rewrite settings: %q", a.webError)
+	}
+	a.setWebAccessSegment("")
+	if a.webError == "" || a.cfg.Values.WebAccessSegment != key || a.preferredWebSegment() != key {
+		t.Fatal("failed save must retain the saved and active segment")
+	}
+	a.cfg.Path = origPath
+
+	a.setWebAccessSegment("")
+	if a.cfg.Values.WebAccessSegment != "" || a.preferredWebSegment() != "" {
+		t.Fatalf("cleared segment = %q / %q, want empty", a.cfg.Values.WebAccessSegment, a.preferredWebSegment())
+	}
+}
+
+func TestWebAccessSegmentOptionsDeduplicatesSameSegment(t *testing.T) {
+	_, lanNet, _ := net.ParseCIDR("192.168.1.0/24")
+	_, hotspotNet, _ := net.ParseCIDR("192.168.137.0/24")
+	_, loNet, _ := net.ParseCIDR("127.0.0.0/8")
+	options := webAccessSegmentOptions([]lan.Addr{
+		{Name: "lo0", IP: net.ParseIP("127.0.0.1"), Net: loNet},
+		{Name: "utun0", Virtual: true, IP: net.ParseIP("100.64.0.1"), Net: lanNet},
+		{Name: "en0", IP: net.ParseIP("192.168.1.10"), Net: lanNet},
+		{Name: "en0", IP: net.ParseIP("192.168.1.11"), Net: lanNet},
+		{Name: "hotspot0", IP: net.ParseIP("192.168.137.1"), Net: hotspotNet},
+	})
+	if len(options) != 2 {
+		t.Fatalf("options = %+v, want 2 deduplicated segments", options)
+	}
+	if options[0].key != "en0/192.168.1.0/24" || options[0].label != "192.168.1.10 · en0" {
+		t.Fatalf("first option = %+v", options[0])
+	}
+	if options[1].key != "hotspot0/192.168.137.0/24" || options[1].label != "192.168.137.1 · hotspot0" {
+		t.Fatalf("second option = %+v", options[1])
+	}
+}
+
+func TestOpenWebAccessQRFailureClearsStaleQRAndShowsError(t *testing.T) {
+	a := interfaceTestApp(t)
+	code, err := qr.Encode("snapover-test-qr", qr.M)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.webQR = qrBitmap(code)
+	a.webAddress = "192.168.1.10:53350"
+
+	a.openWebAccessQR()
+	if a.webQR != nil || a.webAddress != "" {
+		t.Fatalf("failed QR refresh left stale state: qr=%v addr=%q", a.webQR != nil, a.webAddress)
+	}
+	if a.webError != "网页访问没有在运行" || a.pendingToast.text != "网页访问没有在运行" {
+		t.Fatalf("unexpected error/toast: err=%q toast=%+v", a.webError, a.pendingToast)
+	}
+
+	tt := ui.NewTester(a.webAccessView, 320, 396)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !tt.HasText("网页访问没有在运行") || !tt.HasText("刷新二维码") {
+		t.Fatal("webAccessView should show the error message and refresh button when QR generation fails")
 	}
 }
 

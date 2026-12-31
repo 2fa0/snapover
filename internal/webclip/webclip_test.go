@@ -439,9 +439,69 @@ func TestLocalAddressSkipsVirtual(t *testing.T) {
 	ip := localAddress([]lan.Addr{
 		{Virtual: true, IP: net.ParseIP("100.101.1.2"), Net: network},
 		{IP: net.ParseIP("192.168.1.7"), Net: network},
-	})
+	}, "", nil)
 	if ip == nil || ip.String() != "192.168.1.7" {
 		t.Fatalf("address = %v", ip)
+	}
+}
+
+func TestLocalAddressPrefersSavedAndAllowedSegment(t *testing.T) {
+	_, wiredNet, _ := net.ParseCIDR("10.0.0.0/24")
+	_, wifiNet, _ := net.ParseCIDR("172.16.80.0/21")
+	_, hotspotNet, _ := net.ParseCIDR("192.168.137.0/24")
+	addrs := []lan.Addr{
+		{Name: "eth0", IP: net.ParseIP("10.0.0.2"), Net: wiredNet},
+		{Name: "wlan0", IP: net.ParseIP("172.16.82.10"), Net: wifiNet},
+		{Name: "hotspot0", IP: net.ParseIP("192.168.137.1"), Net: hotspotNet},
+	}
+	// A saved segment wins over both the default route and the discovery filter.
+	hotspotKey := lan.SegmentKey(addrs[2])
+	ip := localAddress(addrs, hotspotKey, func(a lan.Addr) bool {
+		return a.Name == "wlan0"
+	})
+	if ip == nil || ip.String() != "192.168.137.1" {
+		t.Fatalf("saved segment address = %v, want 192.168.137.1", ip)
+	}
+	// When the saved segment is absent, fall back to the discovery filter.
+	ip = localAddress(addrs, "missing/192.168.99.0/24", func(a lan.Addr) bool {
+		return a.Name == "wlan0"
+	})
+	if ip == nil || ip.String() != "172.16.82.10" {
+		t.Fatalf("allowed fallback address = %v, want 172.16.82.10", ip)
+	}
+	// When only the hotspot segment is allowed, it wins even if another
+	// adapter appears first or holds the default route.
+	ip = localAddress(addrs, "", func(a lan.Addr) bool {
+		return a.Name == "hotspot0"
+	})
+	if ip == nil || ip.String() != "192.168.137.1" {
+		t.Fatalf("allowed segment address = %v, want 192.168.137.1", ip)
+	}
+	// When no current physical interface matches, fall back instead of
+	// returning empty.
+	ip = localAddress(addrs, "", func(lan.Addr) bool { return false })
+	if ip == nil {
+		t.Fatal("expected fallback address when no segment matches")
+	}
+}
+
+func TestPhysicalAddrsFiltersVirtualAndLoopback(t *testing.T) {
+	_, lanNet, _ := net.ParseCIDR("192.168.1.0/24")
+	_, vpnNet, _ := net.ParseCIDR("100.64.0.0/10")
+	_, loNet, _ := net.ParseCIDR("127.0.0.0/8")
+	s := New(Options{})
+	s.addrs = func() []lan.Addr {
+		return []lan.Addr{
+			{Name: "lo0", IP: net.ParseIP("127.0.0.1"), Net: loNet},
+			{Name: "utun0", Virtual: true, IP: net.ParseIP("100.64.0.1"), Net: vpnNet},
+			{Name: "en0", IP: nil, Net: lanNet},
+			{Name: "en1", IP: net.ParseIP("2001:db8::1")},
+			{Name: "en0", IP: net.ParseIP("192.168.1.10"), Net: lanNet},
+		}
+	}
+	got := s.PhysicalAddrs()
+	if len(got) != 1 || got[0].Name != "en0" || got[0].IP.String() != "192.168.1.10" {
+		t.Fatalf("PhysicalAddrs = %+v", got)
 	}
 }
 

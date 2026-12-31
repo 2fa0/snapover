@@ -105,6 +105,14 @@ type Options struct {
 	Lang func() string
 	// OnSessions reports the number of pages holding a session.
 	OnSessions func(int)
+	// AllowSegment reports whether a physical IPv4 interface is preferred
+	// when choosing the advertised address. When nil, or when no current
+	// physical interface matches, any physical IPv4 interface may be chosen.
+	AllowSegment func(lan.Addr) bool
+	// PreferredSegment returns a saved lan.SegmentKey chosen directly for
+	// phone access. When it matches a current physical IPv4 interface, it
+	// wins over AllowSegment and the default route.
+	PreferredSegment func() string
 }
 
 type token struct {
@@ -286,9 +294,26 @@ func (s *Service) Port() int {
 	return s.port
 }
 
+// PhysicalAddrs returns the current non-virtual, non-loopback IPv4 interfaces.
+func (s *Service) PhysicalAddrs() []lan.Addr {
+	var out []lan.Addr
+	for _, addr := range s.addrs() {
+		if addr.Virtual || addr.IP.To4() == nil || addr.IP.IsLoopback() {
+			continue
+		}
+		out = append(out, addr)
+	}
+	return out
+}
+
 // Address is the URL prefix a phone should open, or empty when the service is
 // stopped or the machine has no physical IPv4 address.
 func (s *Service) Address() string {
+	return s.AddressFor(s.addrs())
+}
+
+// AddressFor uses the same interface snapshot as the caller's network list.
+func (s *Service) AddressFor(addrs []lan.Addr) string {
 	s.mu.Lock()
 	port := s.port
 	running := s.running
@@ -296,7 +321,11 @@ func (s *Service) Address() string {
 	if !running || port == 0 {
 		return ""
 	}
-	ip := localAddress(s.addrs())
+	var preferred string
+	if s.opts.PreferredSegment != nil {
+		preferred = s.opts.PreferredSegment()
+	}
+	ip := localAddress(addrs, preferred, s.opts.AllowSegment)
 	if ip == nil {
 		return ""
 	}
@@ -342,25 +371,41 @@ func (s *Service) RevokeAll() {
 	}
 }
 
-// localAddress picks the physical IPv4 address a phone can reach. The default
-// route wins when there is one, because that is the network this computer is
-// actually using; virtual adapters are skipped for the same reason discovery
-// skips them.
-func localAddress(addrs []lan.Addr) net.IP {
-	if ip := routeSource(); ip != nil {
-		for _, addr := range addrs {
-			if !addr.Virtual && addr.IP != nil && addr.IP.Equal(ip) {
+// localAddress picks the physical IPv4 address a phone can reach. A saved
+// segment key wins when that interface is present; otherwise selection stays
+// within the interfaces allowed by allow (e.g. chosen discovery subnets) when
+// at least one matches. The default route wins among remaining candidates,
+// and virtual adapters are skipped for the same reason discovery skips them.
+func localAddress(addrs []lan.Addr, preferred string, allow func(lan.Addr) bool) net.IP {
+	var physical, allowed []net.IP
+	for _, addr := range addrs {
+		if addr.Virtual || addr.IP.To4() == nil || addr.IP.IsLoopback() {
+			continue
+		}
+		if preferred != "" && lan.SegmentKey(addr) == preferred {
+			return addr.IP
+		}
+		physical = append(physical, addr.IP)
+		if allow != nil && allow(addr) {
+			allowed = append(allowed, addr.IP)
+		}
+	}
+	candidates := physical
+	if len(allowed) > 0 {
+		candidates = allowed
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if len(candidates) > 1 {
+		source := routeSource()
+		for _, ip := range candidates {
+			if ip.Equal(source) {
 				return ip
 			}
 		}
 	}
-	for _, addr := range addrs {
-		if addr.Virtual || addr.IP == nil || addr.IP.IsLoopback() {
-			continue
-		}
-		return addr.IP
-	}
-	return nil
+	return candidates[0]
 }
 
 // routeSource reports the source address of the default route. The dial sends
