@@ -154,21 +154,6 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if n := crashlog.PruneInactive(dataDir); n > 0 {
-					log.Info("已清理过期日志", "removed", n)
-				}
-			}
-		}
-	}()
-
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	mygo.App.OnWindowAllClosed(func() {})
 
@@ -229,6 +214,23 @@ func main() {
 		}
 	}()
 	uiApp := newApp(engine, hist, cfg, id, *listen, lanAddrs(*listen), peerAddr)
+	transfers := uiApp.transferLogStore()
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				transfers.list() // Prune expired records even while the window stays closed.
+				if n := crashlog.PruneInactive(dataDir); n > 0 {
+					log.Info("已清理过期日志", "removed", n)
+				}
+			}
+		}
+	}()
+
 	uiApp.startUpdates()
 	if historyOpenErr != nil {
 		uiApp.reportStatusError("历史不可用，其他功能仍可使用")
@@ -255,6 +257,7 @@ func main() {
 		cancel()
 		engine.Stop()
 		uiApp.stopKeepAwake()
+		transfers.flush()
 		uiApp.hist.CleanOpened()
 	})
 

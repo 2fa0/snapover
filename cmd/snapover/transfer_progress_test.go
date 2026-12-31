@@ -121,6 +121,7 @@ func TestCancelledFileTransferClearsQuietly(t *testing.T) {
 
 func TestReceiveFolderStaysSilent(t *testing.T) {
 	a := interfaceTestApp(t)
+	defer a.transferLogStore().flush()
 	a.apply(clipsync.Notice{Kind: clipsync.NoticeFile, FileState: "receiving", FileName: "archive.zip", FileDone: 30 << 20, FileTotal: 60 << 20}, nil)
 	if _, ok := a.transferStatusText(); ok {
 		t.Fatal("receive opened transfer progress")

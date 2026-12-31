@@ -368,7 +368,7 @@ func (a *app) webAccessSettings(c *ui.Context) {
 				a.webAccess.Disconnect(phone.ID)
 			}
 			if ui.Button(c, a.trf("发送到手机", "Send to phone")).Clicked() {
-				a.offerPhoneFile(phone.ID)
+				a.offerPhoneFile(phone.ID, phone.Address)
 			}
 		})
 	}
@@ -404,6 +404,10 @@ func (a *app) sendSelectedToWebPhone(phone webclip.Phone) {
 	if a.fileBusy || !a.fileSelected() || a.webAccess == nil || !a.webAccess.Running() {
 		return
 	}
+	if a.fileHasFolders {
+		a.fileMessage = "此目标暂不支持发送文件夹"
+		return
+	}
 	paths := append([]string(nil), a.filePaths...)
 	service := a.webAccess
 	a.fileCommandHint = ""
@@ -418,29 +422,76 @@ func (a *app) sendSelectedToWebPhone(phone webclip.Phone) {
 			if err != nil {
 				a.fileSent = false
 				a.fileMessage = "发送失败，请检查手机连接和文件状态"
+				a.recordTransfer(transferRecord{
+					Direction: "send",
+					Channel:   "web",
+					PeerName:  phone.Address,
+					Name:      filepath.Base(paths[0]),
+					Count:     len(paths),
+					Size:      a.fileSize,
+					Status:    "error",
+					Message:   err.Error(),
+				})
 				return
 			}
 			a.fileSent = true
 			a.fileMessage = "已推送到手机网页，等待下载"
+			a.recordTransfer(transferRecord{
+				Direction: "send",
+				Channel:   "web",
+				PeerName:  phone.Address,
+				Name:      filepath.Base(paths[0]),
+				Count:     len(paths),
+				Size:      a.fileSize,
+				Status:    "offered",
+			})
 		})
 	}()
 }
 
-func (a *app) offerPhoneFile(id string) {
+func (a *app) offerPhoneFile(id, phoneAddr string) {
 	parent, title, service := a.win, a.tr("选择要发送的文件"), a.webAccess
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title, Multiple: true})
 		if err == nil && len(paths) == 0 {
 			return
 		}
+		var totalSize int64
 		if err == nil {
+			for _, p := range paths {
+				if info, statErr := os.Stat(p); statErr == nil && info.Mode().IsRegular() {
+					totalSize += info.Size()
+				}
+			}
 			err = service.OfferFiles(id, paths)
 		}
 		a.update(func() {
 			a.webError = ""
 			if err != nil {
 				a.webError = a.trf("发送失败，请检查手机连接和文件状态", "Could not send. Check the phone connection and selected files.")
+				if len(paths) > 0 {
+					a.recordTransfer(transferRecord{
+						Direction: "send",
+						Channel:   "web",
+						PeerName:  phoneAddr,
+						Name:      filepath.Base(paths[0]),
+						Count:     len(paths),
+						Size:      totalSize,
+						Status:    "error",
+						Message:   err.Error(),
+					})
+				}
+				return
 			}
+			a.recordTransfer(transferRecord{
+				Direction: "send",
+				Channel:   "web",
+				PeerName:  phoneAddr,
+				Name:      filepath.Base(paths[0]),
+				Count:     len(paths),
+				Size:      totalSize,
+				Status:    "offered",
+			})
 		})
 	}()
 }

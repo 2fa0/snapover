@@ -49,13 +49,12 @@ func (a *app) handleSecondInstance(args []string, workingDir string) {
 	}
 }
 
-func (a *app) prepareFileRequest(paths []string) bool {
+func (a *app) canPrepareFileRequest() bool {
 	if a.fileBusy || a.fileChoosing {
 		a.fileCommandHint = "正在发送另一批文件，请完成后再发送"
 		return false
 	}
-	a.selectFile(paths)
-	return a.fileSelected()
+	return true
 }
 
 func (a *app) handleFileRequest(paths []string, cold bool) {
@@ -75,23 +74,39 @@ func (a *app) handleFileRequest(paths []string, cold bool) {
 	if a.win != nil && a.page == pageFiles {
 		defer a.win.Invalidate()
 	}
-	if !a.prepareFileRequest(paths) {
+	if !a.canPrepareFileRequest() {
 		a.openFiles()
 		return
 	}
-	// Resolve the cold-launch target before checking an already online peer.
-	// An incoming connection may win the race with the saved-device reconnect.
-	expectedID := a.targetPeerID
+	// Folder inspection can outlive the current connection. Pin the target
+	// before leaving the UI thread, including for a running instance.
+	link, _ := a.engine.Link()
+	expectedID := link.ID
 	if cold {
 		expectedID = a.coldTargetID
 	}
+	a.selectFileAsync(paths, func() {
+		if !a.fileSelected() {
+			a.openFiles()
+			return
+		}
+		a.sendFileRequest(cold, expectedID)
+	})
+}
+
+func (a *app) sendFileRequest(cold bool, expectedID string) {
 	if link, online := a.engine.Link(); online {
-		if !canAutoSendFile(cold, expectedID, link.ID) {
+		if !canAutoSendFile(expectedID, link.ID) {
 			a.fileCommandHint = "当前在线设备已改变，请确认设备后点击「发送」"
 			a.openFiles()
 			return
 		}
-		a.sendSelectedFile(true)
+		if a.fileHasFolders && !link.FolderTransfer {
+			a.fileCommandHint = "对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送"
+			a.openFiles()
+			return
+		}
+		a.sendSelectedFile(true, link)
 		return
 	}
 	a.fileCommandHint = "没有在线设备。请先连接设备，再点击「发送」"
@@ -129,13 +144,18 @@ func (a *app) handleFileRequest(paths []string, cold bool) {
 				a.openFiles()
 				return
 			}
-			a.sendSelectedFile(true)
+			if a.fileHasFolders && !link.FolderTransfer {
+				a.fileCommandHint = "对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送"
+				a.openFiles()
+				return
+			}
+			a.sendSelectedFile(true, link)
 		})
 	}()
 }
 
-func canAutoSendFile(cold bool, expectedID, onlineID string) bool {
-	return !cold || (expectedID != "" && onlineID == expectedID)
+func canAutoSendFile(expectedID, onlineID string) bool {
+	return expectedID != "" && onlineID == expectedID
 }
 
 func waitSendPeer(ctx context.Context, expectedID string, link func() (clipsync.Link, bool)) error {

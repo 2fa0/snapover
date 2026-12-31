@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/2fa0/snapover/internal/filetransfer"
 	"github.com/2fa0/snapover/internal/localsend"
@@ -36,7 +36,13 @@ func (a *app) filesPageVisible() bool {
 }
 
 func (a *app) clearFileSelection() {
-	a.filePaths, a.fileSize, a.fileDone = nil, 0, 0
+	a.fileScanSeq++
+	a.fileChoosing, a.fileScanning = false, false
+	a.filePaths, a.fileItems, a.fileIsDir = nil, nil, nil
+	a.fileSize, a.fileDone = 0, 0
+	a.fileHasFolders, a.fileDirCount = false, 0
+	a.fileSpeed.Reset()
+	a.fileProgressActive = false
 	a.lsHistoryEntry = nil
 	a.fileSent, a.fileRecipient = false, ""
 	a.fileMessage, a.fileCommandHint = "", ""
@@ -75,6 +81,7 @@ func (a *app) filesPage(c *ui.Context) {
 
 	a.filesTargetCard(c, link, online, lsPeer, webPhones, webPhone, pairedTarget)
 	a.filesContentCard(c, link, online, lsPeer, webPhone, pairedTarget, contentSelected)
+	a.transferLogCard(c)
 }
 
 func (a *app) filesTargetCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, webPhones []webclip.Phone, webPhone *webclip.Phone, pairedTarget bool) {
@@ -203,11 +210,20 @@ func airDropEmptyTargets(c *ui.Context, text string) {
 func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, lsPeer *localsend.Peer, webPhone *webclip.Phone, pairedTarget, contentSelected bool) {
 	t := c.Theme()
 	message := a.fileMessage
+	folderUnsupported := pairedTarget && a.fileHasFolders && !link.FolderTransfer
+	targetNoFolder := (lsPeer != nil || webPhone != nil) && a.fileHasFolders
 	switch {
 	case a.fileCommandHint != "":
 		message = a.fileCommandHint
 	case pairedTarget && !a.fileBusy && !a.fileSent && !link.FileTransfer:
 		message = "对方暂不支持接收文件，请更新对方的 Snapover"
+	case folderUnsupported && !a.fileBusy && !a.fileSent:
+		message = "对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送"
+		if link.FileClipboard && a.fileSize <= a.engine.FileLimit() {
+			message += "（支持文件剪贴板，可手动复制粘贴）"
+		}
+	case targetNoFolder && !a.fileBusy && !a.fileSent:
+		message = "此目标暂不支持发送文件夹"
 	case a.lsEnabled && a.lsTargetFP != "" && lsPeer == nil && !a.fileBusy && !a.fileSent:
 		message = "发送目标已离线，请重新选择"
 	case a.webTargetID != "" && webPhone == nil && !a.fileBusy && !a.fileSent:
@@ -233,16 +249,21 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 		p.Stroke(box, line, 12, width)
 	})
 	if paths := zone.DroppedFiles(); len(paths) > 0 && !a.fileBusy && !a.fileChoosing {
-		a.selectFile(paths)
+		a.handleDroppedPaths(paths, false)
 	}
 	zone.Children(func() {
 		if !contentSelected {
 			ui.Column(c).AlignSelf(ui.Stretch).Padding(36, 24).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, sendFileIcon).FontSize(32).TextColor(t.TextMuted.Mix(t.Accent, over))
-				ui.Text(c, a.tr("把文件拖到这里")).FontSize(15).FontWeight(500).TextAlign(ui.Center)
-				if capsulePillButton(c, a.tr("选择文件…"), false, a.fileBusy || a.fileChoosing).Label(a.tr("选择要发送的文件，可多选")).Clicked() {
-					a.chooseFile()
-				}
+				ui.Text(c, a.tr("把文件或文件夹拖到这里")).FontSize(15).FontWeight(500).TextAlign(ui.Center)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if capsulePillButton(c, a.tr("选择文件…"), false, a.fileBusy || a.fileChoosing).Label(a.tr("选择要发送的文件，可多选")).Clicked() {
+						a.chooseFile()
+					}
+					if capsulePillButton(c, a.tr("选择文件夹…"), false, a.fileBusy || a.fileChoosing).Label(a.tr("选择要发送的文件夹，可多选")).Clicked() {
+						a.chooseFolder()
+					}
+				})
 			})
 			return
 		}
@@ -252,6 +273,8 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 			icon := fileIcon
 			if a.lsHistoryEntry != nil {
 				icon = historyKindIcon(*a.lsHistoryEntry)
+			} else if a.fileHasFolders && a.fileDirCount == len(a.filePaths) {
+				icon = folderIcon
 			}
 			ui.Column(c).Size(40, 40).Radius(8).Background(t.Background).
 				AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
@@ -263,12 +286,21 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 				} else {
 					ui.Text(c, a.fileTitle()).FontSize(14).Bold().MaxLines(2).Tooltip(strings.Join(a.filePaths, "\n"))
 				}
-				ui.Text(c, formatSize(int(a.fileSize))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+				ui.Text(c, formatBytes(a.fileSize)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 			})
 			if !a.fileBusy {
 				ui.Row(c).Gap(8).Shrink(0).Children(func() {
+					if a.fileHasFolders && a.fileDirCount < len(a.filePaths) {
+						if capsulePillButton(c, a.tr("移除文件夹"), false, a.fileChoosing).Clicked() {
+							a.removeFoldersFromSelection()
+						}
+					}
 					if capsulePillButton(c, a.tr("更换…"), false, a.fileChoosing).Clicked() {
-						a.chooseFile()
+						if a.fileHasFolders && a.fileDirCount == len(a.filePaths) {
+							a.chooseFolder()
+						} else {
+							a.chooseFile()
+						}
 					}
 					if capsulePillButton(c, a.tr("清空"), false, a.fileChoosing).Clicked() {
 						a.clearFileSelection()
@@ -281,15 +313,23 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 			cardDivider(c)
 			ui.Column(c).Padding(10, 16).Gap(6).AlignSelf(ui.Stretch).Children(func() {
 				limit := min(5, len(a.filePaths))
-				for _, path := range a.filePaths[:limit] {
+				for idx, path := range a.filePaths[:limit] {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, fileIcon).FontSize(14).TextColor(t.TextMuted).Shrink(0)
+						rowIcon := fileIcon
+						if idx < len(a.fileIsDir) && a.fileIsDir[idx] {
+							rowIcon = folderIcon
+						}
+						ui.Icon(c, rowIcon).FontSize(14).TextColor(t.TextMuted).Shrink(0)
 						ui.Text(c, filepath.Base(path)).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 					})
 				}
 				if len(a.filePaths) > limit {
-					ui.Text(c, a.trf("其余 %d 个文件", "%d more files", len(a.filePaths)-limit)).
-						FontSize(12).TextColor(t.TextMuted)
+					rem := len(a.filePaths) - limit
+					label := a.trf("其余 %d 个文件", "%d more files", rem)
+					if a.fileHasFolders {
+						label = a.trf("其余 %d 项", "%d more items", rem)
+					}
+					ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
 				}
 			})
 		}
@@ -304,8 +344,21 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 					}
 					progressBar(c, value, toneRunning, a.tr("文件发送进度"))
 				}
-				if message != "" {
-					ui.Text(c, a.tr(message)).FontSize(12).TextColor(t.TextMuted).MaxLines(3)
+				busyMessage := ""
+				if a.fileProgressActive {
+					now := time.Now()
+					busyMessage = a.trf("正在发送 %d/%d：%s · %s / %s%s", "Sending %d/%d: %s · %s / %s%s",
+						a.fileProgressIdx, a.fileProgressTotal, a.fileProgressName,
+						formatBytes(a.fileDone), formatBytes(a.fileSize),
+						a.fileSpeed.Suffix(now, a.fileDone, a.fileSize, a.isEN()))
+					if d, ok := a.fileSpeed.StallIn(now); ok {
+						c.After(d)
+					}
+				} else if message != "" {
+					busyMessage = a.tr(message)
+				}
+				if busyMessage != "" {
+					ui.Text(c, busyMessage).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").MaxLines(3)
 				}
 				ui.Row(c).Gap(10).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
 					ui.Text(c, a.tr("关闭窗口后仍会继续传输")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
@@ -316,8 +369,12 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 						}
 						if ui.Button(c, a.tr(label)).Clicked() {
 							a.fileControl.Pause(!a.fileControl.Paused())
+							a.fileSpeed.Reset()
+							a.fileProgressActive = false
 							if a.fileControl.Paused() {
 								a.fileMessage = "已暂停，点击继续发送可从当前位置恢复"
+							} else {
+								a.fileMessage = "正在恢复发送…"
 							}
 						}
 					}
@@ -332,7 +389,7 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 		canSendWeb := webPhone != nil && a.fileSelected() && a.lsHistoryEntry == nil
 		canSendLS := lsPeer != nil && lsPeer.Info.Fingerprint == a.lsTargetFP
 		canSendPaired := pairedTarget && a.fileSelected() && a.lsTargetFP == "" && a.webTargetID == ""
-		canPickup := a.fileSelected() && !a.standalone && !a.privacyMode && a.webAccess != nil && a.root != nil
+		canPickup := a.fileSelected() && !a.fileHasFolders && !a.standalone && !a.privacyMode && a.webAccess != nil && a.root != nil
 		if message != "" || a.fileSent || canPickup || canSendWeb || canSendLS || canSendPaired {
 			cardDivider(c)
 			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
@@ -357,16 +414,17 @@ func (a *app) filesContentCard(c *ui.Context, link clipsync.Link, online bool, l
 					}
 					switch {
 					case canSendWeb:
-						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), a.fileChoosing).Clicked() {
+						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), a.fileHasFolders || a.fileChoosing).Clicked() {
 							a.sendSelectedToWebPhone(*webPhone)
 						}
 					case canSendLS:
-						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), a.fileChoosing).Clicked() {
+						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), a.fileHasFolders || a.fileChoosing).Clicked() {
 							a.sendSelectedToLocalSend(*lsPeer)
 						}
 					case canSendPaired:
-						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), !link.FileTransfer || a.fileChoosing).Clicked() {
-							a.sendSelectedFile(false)
+						disabled := !link.FileTransfer || (a.fileHasFolders && !link.FolderTransfer) || a.fileChoosing
+						if capsulePrimaryButton(c, sendFileIcon, a.tr("发送"), disabled).Clicked() {
+							a.sendSelectedFile(false, link)
 						}
 					}
 				}
@@ -401,7 +459,15 @@ func (a *app) fileTitle() string {
 	if a.isEN() {
 		separator = ", "
 	}
-	title := a.trf("%d 个文件：%s", "%d files: %s", len(a.filePaths), strings.Join(names, separator))
+	var title string
+	switch {
+	case a.fileHasFolders && a.fileDirCount == len(a.filePaths):
+		title = a.trf("%d 个文件夹：%s", "%d folders: %s", len(a.filePaths), strings.Join(names, separator))
+	case a.fileHasFolders:
+		title = a.trf("%d 项：%s", "%d items: %s", len(a.filePaths), strings.Join(names, separator))
+	default:
+		title = a.trf("%d 个文件：%s", "%d files: %s", len(a.filePaths), strings.Join(names, separator))
+	}
 	if len(a.filePaths) > shown {
 		if a.isEN() {
 			title += ", etc."
@@ -412,59 +478,212 @@ func (a *app) fileTitle() string {
 	return title
 }
 
+func (a *app) handleDroppedPaths(paths []string, switchToFiles bool) {
+	if a.standalone || a.fileBusy || a.fileChoosing || len(paths) == 0 {
+		return
+	}
+	if switchToFiles {
+		a.confirm = false
+		a.setPage(pageFiles)
+	}
+	a.selectFileAsync(paths, nil)
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
 func (a *app) selectFile(paths []string) {
+	a.fileScanSeq++
+	a.fileChoosing, a.fileScanning = false, false
 	a.lsHistoryEntry = nil
 	a.clearLocalSendPIN()
 	a.fileCommandHint = ""
 	a.fileSent, a.fileRecipient = false, ""
+	a.fileSpeed.Reset()
+	a.fileProgressActive = false
 	if len(paths) == 0 {
-		a.filePaths, a.fileSize = nil, 0
+		a.filePaths, a.fileItems, a.fileIsDir = nil, nil, nil
+		a.fileSize = 0
+		a.fileHasFolders, a.fileDirCount = false, 0
 		a.fileMessage = "请选择要发送的文件"
 		return
 	}
-	sizes, err := filetransfer.ValidatePaths(paths, math.MaxInt64)
+	items, total, hasFolders, err := filetransfer.InspectPaths(paths)
 	if err != nil {
-		a.filePaths, a.fileSize = nil, 0
+		a.filePaths, a.fileItems, a.fileIsDir = nil, nil, nil
+		a.fileSize = 0
+		a.fileHasFolders, a.fileDirCount = false, 0
 		a.fileMessage = err.Error()
 		return
 	}
-	var total int64
-	for _, size := range sizes {
-		total += size
+	a.applyInspectedSelection(paths, items, total, hasFolders)
+}
+
+func (a *app) selectFileAsync(paths []string, finished func()) {
+	if len(paths) == 0 {
+		a.selectFile(nil)
+		if finished != nil {
+			finished()
+		}
+		return
 	}
-	a.filePaths, a.fileSize = append([]string(nil), paths...), total
+	copied := append([]string(nil), paths...)
+	a.fileScanSeq++
+	seq := a.fileScanSeq
+	a.fileChoosing, a.fileScanning = true, true
+	a.fileCommandHint = ""
+	a.fileMessage = "正在检查文件…"
+	go func() {
+		items, total, hasFolders, err := filetransfer.InspectPaths(copied)
+		a.updateFiles(func() {
+			if seq != a.fileScanSeq || a.standalone {
+				return
+			}
+			if finished != nil {
+				defer finished()
+			}
+			a.fileChoosing, a.fileScanning = false, false
+			a.lsHistoryEntry = nil
+			a.clearLocalSendPIN()
+			a.fileCommandHint = ""
+			a.fileSent, a.fileRecipient = false, ""
+			a.fileSpeed.Reset()
+			a.fileProgressActive = false
+			if err != nil {
+				a.filePaths, a.fileItems, a.fileIsDir = nil, nil, nil
+				a.fileSize = 0
+				a.fileHasFolders, a.fileDirCount = false, 0
+				a.fileMessage = err.Error()
+				return
+			}
+			a.applyInspectedSelection(copied, items, total, hasFolders)
+		})
+	}()
+}
+
+func (a *app) applyInspectedSelection(paths []string, items []filetransfer.PathSummary, total int64, hasFolders bool) {
+	isDir := make([]bool, len(items))
+	dirCount := 0
+	for i, item := range items {
+		isDir[i] = item.IsDir
+		if item.IsDir {
+			dirCount++
+		}
+	}
+	a.filePaths = append([]string(nil), paths...)
+	a.fileItems = items
+	a.fileIsDir = isDir
+	a.fileSize = total
+	a.fileHasFolders, a.fileDirCount = hasFolders, dirCount
 	a.fileDone, a.fileMessage = 0, ""
 }
 
-func (a *app) chooseFile() {
+func (a *app) removeFoldersFromSelection() {
+	a.fileScanSeq++
+	a.fileChoosing, a.fileScanning = false, false
+	var paths []string
+	var items []filetransfer.PathSummary
+	var isDir []bool
+	var total int64
+	for i, p := range a.filePaths {
+		dir := false
+		if i < len(a.fileIsDir) {
+			dir = a.fileIsDir[i]
+		} else if info, err := os.Lstat(p); err == nil && info.IsDir() {
+			dir = true
+		}
+		if dir {
+			continue
+		}
+		paths = append(paths, p)
+		isDir = append(isDir, false)
+		if i < len(a.fileItems) {
+			items = append(items, a.fileItems[i])
+			total += a.fileItems[i].Size
+		}
+	}
+	if len(paths) == 0 {
+		a.clearFileSelection()
+		return
+	}
+	if len(items) == len(paths) {
+		a.lsHistoryEntry = nil
+		a.clearLocalSendPIN()
+		a.fileCommandHint = ""
+		a.fileSent, a.fileRecipient = false, ""
+		a.fileSpeed.Reset()
+		a.fileProgressActive = false
+		a.filePaths = paths
+		a.fileItems = items
+		a.fileIsDir = isDir
+		a.fileSize = total
+		a.fileHasFolders, a.fileDirCount = false, 0
+		a.fileDone, a.fileMessage = 0, ""
+		return
+	}
+	a.selectFile(paths)
+}
+
+func (a *app) chooseFolder() { a.choosePaths(true) }
+
+func (a *app) chooseFile() { a.choosePaths(false) }
+
+func (a *app) choosePaths(folder bool) {
+	a.fileScanSeq++
+	seq := a.fileScanSeq
 	a.fileChoosing = true
-	parent := a.win
-	title := a.tr("选择要发送的文件")
+	title, failure := "选择要发送的文件", "选择文件失败："
+	if folder {
+		title, failure = "选择要发送的文件夹", "选择文件夹失败："
+	}
+	options := mygo.OpenDialogOptions{Parent: a.win, Title: a.tr(title), Directory: folder, Multiple: true}
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title, Multiple: true})
+		paths, err := mygo.Dialog.Open(options)
 		a.updateFiles(func() {
-			a.fileChoosing = false
-			if err != nil {
-				a.fileMessage = "选择文件失败：" + err.Error()
+			if seq != a.fileScanSeq || a.standalone {
 				return
 			}
-			if len(paths) > 0 {
-				a.selectFile(paths)
+			a.fileChoosing = false
+			if err != nil {
+				a.fileMessage = failure + err.Error()
+			} else if len(paths) > 0 {
+				a.selectFileAsync(paths, nil)
 			}
 		})
 	}()
 }
 
-func (a *app) sendSelectedFile(background bool) {
+func (a *app) sendSelectedFile(background bool, link clipsync.Link) {
 	if a.fileBusy || !a.fileSelected() {
 		return
 	}
 	paths := append([]string(nil), a.filePaths...)
+	items := append([]filetransfer.PathSummary(nil), a.fileItems...)
+	hasFolders := a.fileHasFolders
+	if hasFolders && !link.FolderTransfer {
+		a.fileMessage = "对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送"
+		return
+	}
+	if len(items) == 0 {
+		var total int64
+		var err error
+		items, total, hasFolders, err = filetransfer.InspectPaths(paths)
+		if err != nil {
+			a.fileMessage = err.Error()
+			return
+		}
+		a.applyInspectedSelection(paths, items, total, hasFolders)
+		if hasFolders && !link.FolderTransfer {
+			a.fileMessage = "对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送"
+			return
+		}
+	}
 	a.fileCommandHint = ""
 	a.fileSent = false
 	a.fileBusy, a.fileDone = true, 0
+	a.fileSpeed.Reset()
+	a.fileProgressActive = false
 	a.fileMessage = "正在等待对方接收…"
-	link, _ := a.engine.Link()
 	a.fileRecipient = displayName(link.Name, link.ID)
 	large := a.fileSize > largeTransferBytes
 	if large {
@@ -487,58 +706,110 @@ func (a *app) sendSelectedFile(background bool) {
 		var saved []string
 		var err error
 		var base int64
-		for index, path := range paths {
+		for index, item := range items {
+			path := item.Path
 			if large && index > 0 {
 				next := clipsync.NewFileControl()
-				next.Pause(control.Paused())
+				a.updateFiles(func() {
+					if a.fileControl != nil {
+						next.Pause(a.fileControl.Paused())
+					}
+					a.fileControl = next
+					a.fileSpeed.Reset()
+				})
 				control = next
-				a.updateFiles(func() { a.fileControl = next })
 			}
 			var name string
-			var fileSize int64
+			var itemSize = item.Size
 			onProgress := func(done, total int64) {
-				fileSize = total
+				if total > 0 {
+					itemSize = total
+				}
 				done += base
 				total = totalSize
-
+				now := time.Now()
 				a.updateFiles(func() {
 					a.fileDone, a.fileSize = done, total
-					name := filepath.Base(paths[index])
-					a.fileMessage = fmt.Sprintf("正在发送 %d/%d：%s · %s / %s", index+1, len(paths), name, formatSize(int(done)), formatSize(int(total)))
-					if done == total {
-						a.fileMessage = "传输完成，正在等待对方确认保存…"
+					if a.fileControl != nil && a.fileControl.Paused() {
+						a.fileSpeed.Reset()
+						a.fileProgressActive = false
+						a.fileMessage = "已暂停，点击继续发送可从当前位置恢复"
+						return
 					}
+					if index == len(items)-1 && total > 0 && done >= total {
+						a.fileSpeed.Reset()
+						a.fileProgressActive = false
+						a.fileMessage = "传输完成，正在等待对方确认保存…"
+						return
+					}
+					a.fileSpeed.Sample(now, done)
+					a.fileProgressActive = true
+					a.fileProgressIdx = index + 1
+					a.fileProgressTotal = len(items)
+					a.fileProgressName = filepath.Base(path)
+					a.fileMessage = ""
 				})
 			}
-			if large {
-				name, err = a.engine.SendFileControlled(ctx, link.ID, path, control, onProgress, func() {
-					a.updateFiles(func() { a.fileMessage = "连接已断开，正在等待原设备重连后续传…" })
+			waiting := func() {
+				a.updateFiles(func() {
+					a.fileSpeed.Reset()
+					a.fileProgressActive = false
+					a.fileMessage = "连接已断开，正在等待原设备重连后续传…"
 				})
-			} else {
+			}
+			switch {
+			case item.IsDir && large:
+				name, err = a.engine.SendFolderControlled(ctx, link.ID, path, control, onProgress, waiting)
+			case item.IsDir:
+				name, err = a.engine.SendFolder(ctx, link.ID, path, onProgress)
+			case large:
+				name, err = a.engine.SendFileControlled(ctx, link.ID, path, control, onProgress, waiting)
+			default:
 				name, err = a.engine.SendFile(ctx, link.ID, path, onProgress)
 			}
 			if err != nil {
 				break
 			}
 			saved = append(saved, name)
-			base += fileSize
+			base += itemSize
 		}
 		a.updateFiles(func() {
 			a.fileBusy = false
 			a.fileCancel, a.fileControl = nil, nil
+			a.fileSpeed.Reset()
+			a.fileProgressActive = false
 			if err != nil {
+				unit := "个文件"
+				if hasFolders {
+					unit = "项"
+				}
+				status := "error"
 				a.fileMessage = "发送失败：" + err.Error() + "。请检查连接后重试"
 				if len(saved) > 0 {
-					a.fileMessage = fmt.Sprintf("已发送 %d/%d 个文件后失败：%s。请检查连接后重试", len(saved), len(paths), err)
+					a.fileMessage = fmt.Sprintf("已发送 %d/%d %s后失败：%s。请检查连接后重试", len(saved), len(paths), unit, err)
 				}
 				if errors.Is(err, context.Canceled) {
+					status = "cancelled"
 					a.fileMessage = "已取消传输"
 				} else if errors.Is(err, clipsync.ErrFileOutcomeUnknown) {
+					status = "unknown"
 					a.fileMessage = err.Error()
 				}
 				if len(saved) > 0 && (errors.Is(err, context.Canceled) || errors.Is(err, clipsync.ErrFileOutcomeUnknown)) {
-					a.fileMessage = fmt.Sprintf("已发送 %d/%d 个文件。%s", len(saved), len(paths), a.fileMessage)
+					a.fileMessage = fmt.Sprintf("已发送 %d/%d %s。%s", len(saved), len(paths), unit, a.fileMessage)
 				}
+				a.recordTransfer(transferRecord{
+					Direction: "send",
+					Channel:   "snapover",
+					PeerID:    link.ID,
+					PeerName:  displayName(link.Name, link.ID),
+					Name:      filepath.Base(paths[0]),
+					IsFolder:  hasFolders && len(paths) == 1,
+					Count:     len(paths),
+					Size:      totalSize,
+					Status:    status,
+					Message:   err.Error(),
+				})
 				if !a.filesPageVisible() && (large || !background) {
 					title := "文件发送失败 · Snapover"
 					if errors.Is(err, context.Canceled) {
@@ -551,20 +822,37 @@ func (a *app) sendSelectedFile(background bool) {
 				return
 			}
 			a.fileSent = true
-			if len(paths) == 1 {
+			a.recordTransfer(transferRecord{
+				Direction: "send",
+				Channel:   "snapover",
+				PeerID:    link.ID,
+				PeerName:  displayName(link.Name, link.ID),
+				Name:      saved[0],
+				IsFolder:  hasFolders && len(paths) == 1,
+				Count:     len(saved),
+				Size:      totalSize,
+				Status:    "complete",
+			})
+			switch {
+			case len(paths) == 1:
 				a.fileMessage = "已发送"
-			} else {
+			case hasFolders:
+				a.fileMessage = fmt.Sprintf("已发送 %d 项", len(saved))
+			default:
 				a.fileMessage = fmt.Sprintf("已发送 %d 个文件", len(saved))
 			}
 			if !large || !a.filesPageVisible() {
-				a.sentFilesNotification(saved, displayName(link.Name, link.ID))
+				a.sentFilesNotification(saved, displayName(link.Name, link.ID), hasFolders)
 			}
 		})
 	}()
 }
 
-func (a *app) sentFilesNotification(names []string, peer string) {
+func (a *app) sentFilesNotification(names []string, peer string, hasFolders bool) {
 	body := fmt.Sprintf("%d 个文件已保存到 %s 的接收文件夹", len(names), peer)
+	if hasFolders && len(names) > 1 {
+		body = fmt.Sprintf("%d 项已保存到 %s 的接收文件夹", len(names), peer)
+	}
 	if len(names) == 1 {
 		body = names[0] + " 已保存到 " + peer + " 的接收文件夹"
 	}
@@ -573,16 +861,33 @@ func (a *app) sentFilesNotification(names []string, peer string) {
 
 func receivedMessage(n clipsync.Notice) string {
 	if n.FileState == "complete" {
+		if n.FileIsFolder {
+			return "收到文件夹 " + n.FileName + "，已保存到接收文件夹"
+		}
 		return "收到 " + n.FileName + "，已保存到接收文件夹"
 	}
 	if n.FileState == "error" {
 		return "接收失败：" + n.Message
 	}
-	return fmt.Sprintf("正在接收 %s · %s / %s", n.FileName, formatSize(int(n.FileDone)), formatSize(int(n.FileTotal)))
+	if n.FileState == "waiting" {
+		if n.Message != "" {
+			return n.Message
+		}
+		return "连接已断开，等待重连续传"
+	}
+	if n.FileIsFolder {
+		return fmt.Sprintf("正在接收文件夹 %s · %s / %s", n.FileName, formatBytes(n.FileDone), formatBytes(n.FileTotal))
+	}
+	return fmt.Sprintf("正在接收 %s · %s / %s", n.FileName, formatBytes(n.FileDone), formatBytes(n.FileTotal))
 }
 
 func (a *app) receivedNotification(n clipsync.Notice) {
-	a.queueFileNotification(fileNotification{title: "收到文件 · Snapover", body: n.FileName + " 已保存到接收文件夹", path: n.FilePath})
+	a.recvNotifyOnce.Do(func() {
+		a.recvNotify = newReceiveNotifier(a.root, receiveNotifyWindow, receiveNotifyMaxWait, func(notice fileNotification) {
+			a.update(func() { a.queueFileNotification(notice) })
+		})
+	})
+	a.recvNotify.add(n)
 }
 
 func (a *app) openReceiveFolder() {

@@ -47,16 +47,24 @@ func TestFileRequestValidationAndBusyState(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{engine: &clipsync.Engine{}}
-	if !a.prepareFileRequest([]string{path}) || !slices.Equal(a.filePaths, []string{path}) || a.fileSize != 5 {
+	a.selectFile([]string{path})
+	if !a.canPrepareFileRequest() || !slices.Equal(a.filePaths, []string{path}) || a.fileSize != 5 {
 		t.Fatalf("file not selected: %+v", a)
 	}
 	a.fileBusy = true
-	if a.prepareFileRequest([]string{"different"}) || !slices.Equal(a.filePaths, []string{path}) || a.fileCommandHint == "" {
+	if a.canPrepareFileRequest() || !slices.Equal(a.filePaths, []string{path}) || a.fileCommandHint == "" {
 		t.Fatal("busy request replaced the current file")
 	}
 	a.fileBusy = false
-	for _, paths := range [][]string{{dir}, {path, dir}, {filepath.Join(dir, "missing")}, nil} {
-		if a.prepareFileRequest(paths) || a.fileSelected() || a.fileMessage == "" {
+	for _, paths := range [][]string{{dir}, {path, dir}} {
+		a.selectFile(paths)
+		if !a.fileSelected() || !a.fileHasFolders || !slices.Equal(a.filePaths, paths) {
+			t.Fatalf("folder request rejected: %v", paths)
+		}
+	}
+	for _, paths := range [][]string{{filepath.Join(dir, "missing")}, nil} {
+		a.selectFile(paths)
+		if a.fileSelected() || a.fileMessage == "" {
 			t.Fatalf("accepted invalid request %v", paths)
 		}
 	}
@@ -64,7 +72,8 @@ func TestFileRequestValidationAndBusyState(t *testing.T) {
 	if err := os.WriteFile(second, []byte("world!"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !a.prepareFileRequest([]string{path, second}) || !slices.Equal(a.filePaths, []string{path, second}) || a.fileSize != 11 {
+	a.selectFile([]string{path, second})
+	if !a.fileSelected() || !slices.Equal(a.filePaths, []string{path, second}) || a.fileSize != 11 {
 		t.Fatalf("batch not selected: %+v", a)
 	}
 }
@@ -77,18 +86,16 @@ func TestFileRequestWaitsForWindowStartup(t *testing.T) {
 	}
 }
 
-func TestColdSendOnlyAcceptsExpectedDevice(t *testing.T) {
+func TestAutoSendOnlyAcceptsExpectedDevice(t *testing.T) {
 	for _, test := range []struct {
-		cold             bool
 		expected, online string
 		want             bool
 	}{
-		{true, "expected", "expected", true},
-		{true, "expected", "different", false},
-		{true, "", "different", false},
-		{false, "expected", "different", true},
+		{"expected", "expected", true},
+		{"expected", "different", false},
+		{"", "different", false},
 	} {
-		if got := canAutoSendFile(test.cold, test.expected, test.online); got != test.want {
+		if got := canAutoSendFile(test.expected, test.online); got != test.want {
 			t.Fatalf("auto-send policy %+v: %v", test, got)
 		}
 	}

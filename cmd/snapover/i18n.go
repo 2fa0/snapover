@@ -360,7 +360,7 @@ func translateENPattern(s string) (string, bool) {
 	if strings.HasPrefix(s, "已可粘贴 ") {
 		return "Ready to paste " + strings.TrimPrefix(s, "已可粘贴 "), true
 	}
-	if strings.HasPrefix(s, "已发送 ") && !strings.Contains(s, " 个文件") {
+	if strings.HasPrefix(s, "已发送 ") && !strings.Contains(s, " 个文件") && !strings.Contains(s, " 项") {
 		return "Sent " + strings.TrimPrefix(s, "已发送 "), true
 	}
 
@@ -438,6 +438,28 @@ func translateENPattern(s string) (string, bool) {
 		count := strings.TrimSuffix(strings.TrimPrefix(s, "已发送 "), " 个文件")
 		return "Sent " + count + " files", true
 	}
+	if strings.HasPrefix(s, "已发送 ") && strings.Contains(s, " 项后失败：") && strings.HasSuffix(s, "。请检查连接后重试") {
+		rest := strings.TrimSuffix(strings.TrimPrefix(s, "已发送 "), "。请检查连接后重试")
+		parts := strings.SplitN(rest, " 项后失败：", 2)
+		if len(parts) == 2 {
+			return "Failed after sending " + parts[0] + " items: " + translateEN(parts[1]) + ". Check the connection and try again", true
+		}
+	}
+	if strings.HasPrefix(s, "已发送 ") && strings.Contains(s, " 项。") {
+		parts := strings.SplitN(strings.TrimPrefix(s, "已发送 "), " 项。", 2)
+		return "Sent " + parts[0] + " items. " + translateEN(parts[1]), true
+	}
+	if strings.HasPrefix(s, "已发送 ") && strings.HasSuffix(s, " 项") {
+		count := strings.TrimSuffix(strings.TrimPrefix(s, "已发送 "), " 项")
+		return "Sent " + count + " items", true
+	}
+	if strings.HasSuffix(s, " 的接收文件夹") && strings.Contains(s, " 项已保存到 ") {
+		peer := strings.TrimSuffix(s, " 的接收文件夹")
+		parts := strings.SplitN(peer, " 项已保存到 ", 2)
+		if len(parts) == 2 {
+			return parts[0] + " items saved to " + parts[1] + "'s receive folder", true
+		}
+	}
 	if strings.HasSuffix(s, " 的接收文件夹") && strings.Contains(s, " 个文件已保存到 ") {
 		peer := strings.TrimSuffix(s, " 的接收文件夹")
 		parts := strings.SplitN(peer, " 个文件已保存到 ", 2)
@@ -452,13 +474,55 @@ func translateENPattern(s string) (string, bool) {
 			return parts[0] + " saved to " + parts[1] + "'s receive folder", true
 		}
 	}
+	if strings.HasPrefix(s, "收到文件夹 ") && strings.HasSuffix(s, "，已保存到接收文件夹") {
+		name := strings.TrimSuffix(strings.TrimPrefix(s, "收到文件夹 "), "，已保存到接收文件夹")
+		return "Received folder " + name + " (saved to receive folder)", true
+	}
+	if strings.HasPrefix(s, "收到 ") && strings.Contains(s, " 个文件（") && strings.HasSuffix(s, "），已保存到接收文件夹") {
+		mid := strings.TrimSuffix(strings.TrimPrefix(s, "收到 "), "），已保存到接收文件夹")
+		parts := strings.SplitN(mid, " 个文件（", 2)
+		if len(parts) == 2 {
+			return "Received " + parts[0] + " files (" + parts[1] + "), saved to receive folder", true
+		}
+	}
+	if strings.HasPrefix(s, "收到 ") && strings.Contains(s, " 个文件夹（") && strings.HasSuffix(s, "），已保存到接收文件夹") {
+		mid := strings.TrimSuffix(strings.TrimPrefix(s, "收到 "), "），已保存到接收文件夹")
+		parts := strings.SplitN(mid, " 个文件夹（", 2)
+		if len(parts) == 2 {
+			return "Received " + parts[0] + " folders (" + parts[1] + "), saved to receive folder", true
+		}
+	}
+	if strings.HasPrefix(s, "收到 ") && strings.Contains(s, " 项（") && strings.HasSuffix(s, "），已保存到接收文件夹") {
+		mid := strings.TrimSuffix(strings.TrimPrefix(s, "收到 "), "），已保存到接收文件夹")
+		parts := strings.SplitN(mid, " 项（", 2)
+		if len(parts) == 2 {
+			return "Received " + parts[0] + " items (" + parts[1] + "), saved to receive folder", true
+		}
+	}
 	if strings.HasPrefix(s, "收到 ") && strings.HasSuffix(s, "，已保存到接收文件夹") {
 		name := strings.TrimSuffix(strings.TrimPrefix(s, "收到 "), "，已保存到接收文件夹")
 		return "Received " + name + " (saved to receive folder)", true
 	}
+	if strings.HasPrefix(s, "已保存来自 ") && strings.Contains(s, " 的 ") && strings.HasSuffix(s, " 个文件到接收文件夹") {
+		mid := strings.TrimSuffix(strings.TrimPrefix(s, "已保存来自 "), " 个文件到接收文件夹")
+		if idx := strings.LastIndex(mid, " 的 "); idx > 0 {
+			return "Saved " + mid[idx+len(" 的 "):] + " files from " + mid[:idx] + " to receive folder", true
+		}
+	}
+	if strings.HasSuffix(s, " 发来的文本已复制到剪贴板并存入历史") {
+		sender := strings.TrimSuffix(s, " 发来的文本已复制到剪贴板并存入历史")
+		return "Text from " + sender + " copied to clipboard and saved to history", true
+	}
+	if strings.HasSuffix(s, " 发来的文本已存入复制历史") {
+		sender := strings.TrimSuffix(s, " 发来的文本已存入复制历史")
+		return "Text from " + sender + " saved to clipboard history", true
+	}
 	if strings.HasSuffix(s, " 已保存到接收文件夹") {
 		name := strings.TrimSuffix(s, " 已保存到接收文件夹")
 		return name + " saved to receive folder", true
+	}
+	if strings.HasPrefix(s, "正在接收文件夹 ") {
+		return "Receiving folder " + strings.TrimPrefix(s, "正在接收文件夹 "), true
 	}
 	if strings.HasPrefix(s, "正在接收 ") {
 		return "Receiving " + strings.TrimPrefix(s, "正在接收 "), true
@@ -1152,10 +1216,38 @@ var enStrings = map[string]string{
 	"尺寸":                     "Dimensions",
 
 	// Send File Window & File Transfer
-	"发送文件 · Snapover": "Send File · Snapover",
-	"发送文件":            "Send File",
-	"把文件拖到这里":         "Drop files here",
-	"选择文件…":           "Choose Files…",
+	"发送文件 · Snapover":               "Send File · Snapover",
+	"发送文件":                          "Send File",
+	"把文件拖到这里":                       "Drop files here",
+	"把文件或文件夹拖到这里":                   "Drop files or folders here",
+	"选择文件…":                         "Choose Files…",
+	"选择文件夹…":                        "Choose Folders…",
+	"选择要发送的文件夹，可多选":                 "Choose folders to send, multiple allowed",
+	"选择要发送的文件夹":                     "Choose folders to send",
+	"移除文件夹":                         "Remove Folders",
+	"收到文件夹 · Snapover":              "Folder Received · Snapover",
+	"接收失败 · Snapover":               "Receive Failed · Snapover",
+	"收到文本 · Snapover":               "Text Received · Snapover",
+	"正在检查文件…":                       "Checking files…",
+	"请选择要发送的文件或文件夹":                 "Choose files or folders to send",
+	"不能发送整个磁盘或相对路径":                 "Cannot send a root drive or relative path",
+	"暂不支持发送符号链接":                    "Sending symlinks is not supported",
+	"暂不支持发送特殊文件":                    "Sending special files is not supported",
+	"文件夹包含跨平台重名路径":                  "Folder contains paths that conflict across platforms",
+	"文件路径无效或过长":                     "File path is invalid or too long",
+	"文件夹层级超过 64 层":                  "Folder nesting exceeds 64 levels",
+	"文件名无法在 Windows 和 macOS 之间安全发送": "Filename cannot be safely sent between Windows and macOS",
+	"无法读取文件夹":                       "Cannot read folder",
+	"请选择一个普通文件夹，不支持符号链接":            "Choose a regular folder; symlinks are not supported",
+	"源文件夹已改变，请重新选择":                 "Source folder changed; please select it again",
+	"发送批次总大小超出可表示范围，请分批发送":          "Total batch size is too large; send in smaller batches",
+	"文件夹总大小超出可表示范围":                 "Total folder size is too large",
+	"选择文件夹失败":                       "Failed to choose folder",
+	"连接已断开，等待重连续传":                  "Disconnected; waiting to reconnect and resume",
+	"所有人：局域网互相发现；仅已配对：只在添加设备时广播；关闭：停止广播与搜索，仍可手填地址": "Everyone: discoverable on LAN; Paired Only: advertise only while pairing; Off: stop discovery and advertising (manual address still works)",
+	"此目标暂不支持发送文件夹": "This target does not support sending folders",
+	"对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送":                  "Peer does not support receiving folders; update Snapover on the peer or remove folders first",
+	"对方暂不支持主动接收文件夹，请更新对方的 Snapover，或移除文件夹后发送（支持文件剪贴板，可手动复制粘贴）": "Peer does not support receiving folders; update Snapover on the peer or remove folders first (file clipboard is supported for manual copy and paste)",
 	"更换…":             "Change…",
 	"清空":              "Clear",
 	"文件发送进度":          "File transfer progress",
@@ -1170,7 +1262,28 @@ var enStrings = map[string]string{
 	"已取消传输": "Transfer cancelled",
 	"传输已停止，但无法确认对方是否已保存，请检查对方接收文件夹": "Transfer stopped, but the save could not be confirmed. Check the peer's receive folder.",
 	"已暂停，点击继续发送可从当前位置恢复":            "Paused. Resume to continue from this position.",
-	"连接已断开，正在等待原设备重连后续传…":           "Disconnected. Waiting for the original device to reconnect…",
+	"正在恢复发送…":     "Resuming transfer…",
+	"松开以发送文件或文件夹": "Drop to send files or folders",
+	"收发记录":        "Transfer Log",
+	"清空记录":        "Clear Log",
+	"暂无收发记录":      "No transfers yet",
+	"保留最近 200 条、30 天内的元数据，不含文件内容": "Keeps metadata for up to 200 transfers from the last 30 days, without file contents",
+	"发现可见性":   "Discovery Visibility",
+	"所有人":     "Everyone",
+	"仅已配对":    "Paired Only",
+	"隐藏广播设备名": "Hide Broadcast Name",
+	"仅隐藏 mDNS 广播中的名称，设备 ID 与平台仍会广播": "Hides only the device name in mDNS broadcasts; device ID and platform are still broadcast",
+	"已切换为对所有局域网设备可见":                "Discovery visible to everyone on LAN",
+	"已切换为仅已配对设备可见（停止对外广播）":          "Discovery limited to paired devices (mDNS broadcast paused)",
+	"仅已配对模式：不向外广播本机，陌生设备无法通过发现看到。":  "Paired-only mode: this device does not advertise via mDNS to strangers.",
+	"已隐藏广播设备名":                      "Broadcast device name hidden",
+	"已显示广播设备名":                      "Broadcast device name visible",
+	"成功":                            "Done",
+	"失败":                            "Failed",
+	"已取消":                           "Cancelled",
+	"结果未知":                          "Outcome unknown",
+	"定位":                            "Reveal",
+	"连接已断开，正在等待原设备重连后续传…": "Disconnected. Waiting for the original device to reconnect…",
 
 	"关闭窗口后仍会继续传输": "Transfer continues in the background if you close this window",
 	"完成":          "Done",

@@ -155,9 +155,19 @@ func TestEnglishUISurfaces(t *testing.T) {
 	// 4. Send File Page
 	fileTester := ui.NewTester(a.filesView, 460, 420)
 	fileTester.Frame()
-	for _, want := range []string{"Send To", "Drop files here", "Choose Files…", "Devices"} {
+	for _, want := range []string{"Send To", "Drop files or folders here", "Choose Files…", "Choose Folders…", "Devices"} {
 		if _, ok := fileTester.Find(want); !ok {
 			t.Fatalf("files view missing %q", want)
+		}
+	}
+	for _, tc := range []struct{ zh, en string }{
+		{"已发送 2 项", "Sent 2 items"},
+		{"收到 2 个文件（3.0 KB），已保存到接收文件夹", "Received 2 files (3.0 KB), saved to receive folder"},
+		{"收到 2 个文件夹（5.0 MB），已保存到接收文件夹", "Received 2 folders (5.0 MB), saved to receive folder"},
+		{"收到 3 项（1.2 MB），已保存到接收文件夹", "Received 3 items (1.2 MB), saved to receive folder"},
+	} {
+		if got := a.tr(tc.zh); got != tc.en {
+			t.Fatalf("tr(%q) = %q, want %q", tc.zh, got, tc.en)
 		}
 	}
 	a.lsEnabled = true

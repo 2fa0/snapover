@@ -476,6 +476,17 @@ func (a *app) handleLocalSendTransfer(ev localsend.TransferEvent) {
 	}
 	if ev.State == "error" {
 		a.flash = "接收 LocalSend 失败：" + ev.Message
+		if !ev.IsText {
+			a.recordTransfer(transferRecord{
+				Direction: "receive",
+				Channel:   "localsend",
+				PeerName:  ev.SenderName,
+				Name:      ev.FileName,
+				Count:     max(ev.FileCount, 1),
+				Status:    "error",
+				Message:   ev.Message,
+			})
+		}
 		a.queueFileNotification(fileNotification{
 			title: "接收失败 · Snapover",
 			body:  ev.Message,
@@ -506,6 +517,15 @@ func (a *app) handleLocalSendTransfer(ev localsend.TransferEvent) {
 		body = fmt.Sprintf("已保存来自 %s 的 %d 个文件到接收文件夹", ev.SenderName, ev.FileCount)
 	}
 	a.flash = body
+	a.recordTransfer(transferRecord{
+		Direction: "receive",
+		Channel:   "localsend",
+		PeerName:  ev.SenderName,
+		Name:      ev.FileName,
+		Count:     max(ev.FileCount, 1),
+		Status:    "complete",
+		Path:      ev.FilePath,
+	})
 	a.queueFileNotification(fileNotification{
 		title: "收到文件 · Snapover",
 		body:  body,
@@ -551,12 +571,19 @@ func (a *app) sendSelectedToLocalSend(peer localsend.Peer) {
 		Message: a.trf("向 %s 发送未加密的内容？", "Send unencrypted content to %s?", peer.DisplayName()),
 		Buttons: []string{a.tr("取消"), a.tr("发送")}, DefaultButton: 0, CancelButton: 0,
 	}
+	if entry == nil && a.fileHasFolders {
+		a.fileMessage = "此目标暂不支持发送文件夹"
+		return
+	}
 	a.fileCommandHint = ""
 	a.fileSent = false
 	a.fileBusy, a.lsSending, a.fileDone = true, true, 0
+	a.fileSpeed.Reset()
+	a.fileProgressActive = false
 	a.fileMessage = "正在等待对方接收…"
 	a.fileRecipient = peer.DisplayName()
 	a.fileControl = nil
+	batchSize := a.fileSize
 	ctx := a.root
 	if ctx == nil {
 		ctx = context.Background()
@@ -584,8 +611,45 @@ func (a *app) sendSelectedToLocalSend(peer localsend.Peer) {
 		a.updateFiles(func() {
 			a.fileBusy, a.lsSending = false, false
 			a.fileCancel = nil
+			a.fileSpeed.Reset()
+			a.fileProgressActive = false
 			a.clearLocalSendPIN()
 			a.fileSent = err == nil
+			logStatus := "complete"
+			logMsg := ""
+			if errors.Is(err, localsend.ErrCancelled) {
+				logStatus = "cancelled"
+			} else if err != nil {
+				logStatus = "error"
+				logMsg = err.Error()
+			}
+			logName := ""
+			if entry != nil {
+				logName = entry.FileName
+			} else if len(paths) > 0 {
+				logName = filepath.Base(paths[0])
+			}
+			if err == nil && sent < total {
+				logStatus = "partial"
+				logMsg = a.trf("对方接收了 %d/%d 个文件", "Recipient accepted %d of %d files", sent, total)
+			}
+			logSize := batchSize
+			if logSize <= 0 {
+				logSize = a.fileSize
+			}
+			if !errors.Is(err, localsend.ErrPINRequired) {
+				a.recordTransfer(transferRecord{
+					Direction: "send",
+					Channel:   "localsend",
+					PeerID:    peer.Info.Fingerprint,
+					PeerName:  peer.DisplayName(),
+					Name:      logName,
+					Count:     max(total, len(paths)),
+					Size:      logSize,
+					Status:    logStatus,
+					Message:   logMsg,
+				})
+			}
 			switch {
 			case errors.Is(err, localsend.ErrPINRequired) && a.lsEnabled && a.lsTargetFP == peer.Info.Fingerprint:
 				a.lsSendPINFor = peer.Info.Fingerprint
@@ -644,9 +708,15 @@ func (a *app) sendLocalSendContent(ctx context.Context, peer localsend.Peer, ent
 		}
 	}
 	sent, err := a.lsService.SendFiles(ctx, peer, paths, pin, func(index, totalFiles int, name string, done, total int64) {
+		now := time.Now()
 		a.updateFiles(func() {
 			a.fileDone, a.fileSize = done, total
-			a.fileMessage = fmt.Sprintf("正在发送 %d/%d：%s · %s / %s", index+1, totalFiles, name, formatSize(int(done)), formatSize(int(total)))
+			a.fileSpeed.Sample(now, done)
+			a.fileProgressActive = true
+			a.fileProgressIdx = index + 1
+			a.fileProgressTotal = totalFiles
+			a.fileProgressName = name
+			a.fileMessage = ""
 		})
 	})
 	return sent, len(paths), err
@@ -668,7 +738,7 @@ func (a *app) appendLocalSendMenu(m *ui.Menu, entry history.Entry, fromPicker bo
 					a.finishPick()
 				}
 				a.selectLocalSendTarget(peer.Info.Fingerprint)
-				a.filePaths = nil
+				a.clearFileSelection()
 				a.lsHistoryEntry = &entry
 				a.fileSize, a.fileDone = int64(entry.Size), 0
 				a.fileMessage, a.fileCommandHint = "", ""

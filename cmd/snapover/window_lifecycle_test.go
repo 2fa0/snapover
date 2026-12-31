@@ -204,8 +204,20 @@ func TestMainWindowClosedPickerLoadsAndFileRequestsStillWork(t *testing.T) {
 			t.Error("closing main window released thumbnails still used by the picker")
 		}
 		a.handleFileRequest([]string{path}, false)
+	})
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var choosing bool
+		mygo.RunOnMain(func() { choosing = a.fileChoosing })
+		if !choosing {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mygo.RunOnMain(func() {
 		if a.win == nil || a.page != pageFiles || a.pendingFileRequest != nil || !slices.Equal(a.filePaths, []string{path}) {
 			t.Error("file request did not open the send page")
+			return
 		}
 		a.win.Close()
 		a.closePicker()

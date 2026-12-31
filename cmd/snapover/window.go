@@ -14,6 +14,7 @@ import (
 	"github.com/2fa0/snapover/internal/apps"
 	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/discovery"
+	"github.com/2fa0/snapover/internal/filetransfer"
 	"github.com/2fa0/snapover/internal/history"
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/keepawake"
@@ -174,33 +175,39 @@ type app struct {
 	deviceDetails     string
 	confirmRemove     string
 
-	devices           []clipsync.Device
-	entries           []history.Entry
-	histSel           int
-	histListRawSel    int
-	histLastSel       int
-	histRows          []historyListRow
-	histList          ui.ListState
-	inspector         inspectorPreview
-	copiedKey         string
-	copiedAt          time.Time
-	logo              *ui.Bitmap
-	thumbs            *simplelru.LRU[string, *ui.Bitmap]
-	thumbBytes        int
-	thumbPending      map[string]*thumbRequest
-	thumbQueue        []*thumbRequest
-	thumbActive       int
-	thumbResults      chan thumbResult
-	thumbUsedAt       time.Time
-	thumbTimer        *time.Timer
-	historySearch     historySearch
-	pickerSearch      historySearch
-	historyPaste      *pasteRequest
-	pasteWorker       *pasteRequest
-	queuedPaste       *pasteRequest
-	notificationOnce  sync.Once
-	notificationQueue chan fileNotification
-	pasteSerial       atomic.Uint64
+	devices                 []clipsync.Device
+	entries                 []history.Entry
+	histSel                 int
+	histListRawSel          int
+	histLastSel             int
+	histRows                []historyListRow
+	histList                ui.ListState
+	inspector               inspectorPreview
+	copiedKey               string
+	copiedAt                time.Time
+	logo                    *ui.Bitmap
+	thumbs                  *simplelru.LRU[string, *ui.Bitmap]
+	thumbBytes              int
+	thumbPending            map[string]*thumbRequest
+	thumbQueue              []*thumbRequest
+	thumbActive             int
+	thumbResults            chan thumbResult
+	thumbUsedAt             time.Time
+	thumbTimer              *time.Timer
+	historySearch           historySearch
+	pickerSearch            historySearch
+	historyPaste            *pasteRequest
+	pasteWorker             *pasteRequest
+	queuedPaste             *pasteRequest
+	notificationOnce        sync.Once
+	notificationQueue       chan fileNotification
+	recvNotifyOnce          sync.Once
+	recvNotify              *receiveNotifier
+	transferLogOnce         sync.Once
+	transferLog             *transferLog
+	showTransferLog         bool
+	confirmClearTransferLog bool
+	pasteSerial             atomic.Uint64
 
 	win                 *mygo.Window
 	tray                *mygo.Tray
@@ -258,14 +265,25 @@ type app struct {
 	networkGuide           *networkGuide
 	openingNetworkSettings bool
 	filePaths              []string
+	fileItems              []filetransfer.PathSummary
+	fileIsDir              []bool
 	fileSize               int64
+	fileHasFolders         bool
+	fileDirCount           int
 	fileBusy               bool
 	fileControl            *clipsync.FileControl
 	fileCancel             context.CancelFunc
 	fileChoosing           bool
+	fileScanning           bool
+	fileScanSeq            uint64
 	fileSent               bool
 	fileRecipient          string
 	fileDone               int64
+	fileSpeed              speedTracker
+	fileProgressActive     bool
+	fileProgressIdx        int
+	fileProgressTotal      int
+	fileProgressName       string
 	fileMessage            string
 	receiveMessage         string
 	fileCommandHint        string
@@ -575,7 +593,7 @@ func (a *app) openMainWindow() {
 		// ListState holds its window host, including the closed UI's resources.
 		a.histList = ui.ListState{Key: a.histList.Key, Label: a.histList.Label, Header: a.histList.Header, Selected: &a.histListRawSel}
 		a.clearInspectorPreview()
-		a.confirm, a.confirmClear = false, false
+		a.confirm, a.confirmClear, a.confirmClearTransferLog = false, false, false
 		if !a.editNotePicker {
 			a.cancelEditNote()
 		}
@@ -630,6 +648,7 @@ func (a *app) setPage(page string) {
 	}
 	if a.page == pageFiles && page != pageFiles {
 		a.lsSendPIN = ""
+		a.confirmClearTransferLog = false
 	}
 	a.page = page
 	if page == pageHistory && a.histSel < 0 {
@@ -826,6 +845,33 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 		}
 		if n.FileState == "complete" {
 			a.receivedNotification(n)
+			a.recordTransfer(transferRecord{
+				At:        n.At.UnixMilli(),
+				Direction: "receive",
+				Channel:   "snapover",
+				PeerID:    n.PeerID,
+				PeerName:  n.PeerName,
+				Name:      n.FileName,
+				IsFolder:  n.FileIsFolder,
+				Count:     1,
+				Size:      n.FileTotal,
+				Status:    "complete",
+				Path:      n.FilePath,
+			})
+		} else if n.FileState == "error" {
+			a.recordTransfer(transferRecord{
+				At:        n.At.UnixMilli(),
+				Direction: "receive",
+				Channel:   "snapover",
+				PeerID:    n.PeerID,
+				PeerName:  n.PeerName,
+				Name:      n.FileName,
+				IsFolder:  n.FileIsFolder,
+				Count:     1,
+				Size:      n.FileTotal,
+				Status:    "error",
+				Message:   n.Message,
+			})
 		}
 	}
 	if a.transferWin != nil {
@@ -861,12 +907,7 @@ func (a *app) view(c *ui.Context) {
 	if globalDrop {
 		dragOver = root.FileDragOver()
 		if paths := root.DroppedFiles(); len(paths) > 0 {
-			a.confirm = false
-			a.setPage(pageFiles)
-			a.selectFile(paths)
-			if a.win != nil {
-				a.win.Invalidate()
-			}
+			a.handleDroppedPaths(paths, true)
 		}
 	}
 	root.Children(func() {
@@ -948,7 +989,7 @@ func (a *app) view(c *ui.Context) {
 					ui.Icon(c, sendFileIcon).FontSize(34).TextColor(t.Accent)
 					ui.Row(c).Padding(6, 16).Radius(999).Background(t.Surface).
 						Border(1, t.Accent.Alpha(0.35)).Shadow(0, 2, 12, -2, capsuleShadow(t)).Children(func() {
-						ui.Text(c, a.tr("松开以发送文件")).FontSize(14).FontWeight(600).TextColor(t.Text)
+						ui.Text(c, a.tr("松开以发送文件或文件夹")).FontSize(14).FontWeight(600).TextColor(t.Text)
 					})
 				})
 			})

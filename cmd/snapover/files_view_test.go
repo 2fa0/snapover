@@ -85,10 +85,23 @@ func TestFilesViewSummarizesBatchSelection(t *testing.T) {
 	if !tt.HasText("4 个文件：一.txt、二.txt、三.txt 等") || !tt.HasText("28 B") || !tt.HasText("更换…") {
 		t.Fatal("batch selection is missing its summary or size")
 	}
-	// A folder anywhere in the batch keeps the previous selection untouched.
+	// Selecting a folder with files is now accepted and marked for capability checks.
 	a.selectFile([]string{paths[0], dir})
+	if !a.fileSelected() || !a.fileHasFolders || a.fileDirCount != 1 {
+		t.Fatalf("mixed folder selection not tracked: selected=%v hasFolders=%v dirCount=%d msg=%q", a.fileSelected(), a.fileHasFolders, a.fileDirCount, a.fileMessage)
+	}
+	tt.Frame()
+	if !tt.HasText("移除文件夹") || !tt.HasText("2 项：一.txt") {
+		t.Fatal("mixed selection missing remove-folders action or summary")
+	}
+	clickInterface(t, tt, "移除文件夹")
+	if a.fileHasFolders || len(a.filePaths) != 1 || a.filePaths[0] != paths[0] {
+		t.Fatalf("remove folders failed: paths=%v hasFolders=%v", a.filePaths, a.fileHasFolders)
+	}
+	// A missing path still clears the selection with a reason.
+	a.selectFile([]string{filepath.Join(dir, "missing.txt")})
 	if a.fileSelected() || a.fileMessage == "" {
-		t.Fatal("folder in batch replaced the selection without a reason")
+		t.Fatal("invalid batch replaced the selection without a reason")
 	}
 	tt.Frame()
 	if a.fileMessage == "" {

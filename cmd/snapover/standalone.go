@@ -72,6 +72,8 @@ func (a *app) stopNetwork() {
 	a.discoveryMessage = ""
 	a.lsPeers = nil
 	a.lsTargetFP = ""
+	a.fileScanSeq++
+	a.fileChoosing, a.fileScanning = false, false
 	if a.page == pageDevices || a.page == pageFiles {
 		a.setPage(pageHistory)
 	}
