@@ -14,6 +14,11 @@ const staleTransferAge = 24 * time.Hour
 // Keep a paused live receive even if its timestamp is older than the cutoff.
 var activeParts sync.Map
 
+func isStageName(name, prefix string) bool {
+	number, ok := strings.CutPrefix(name, prefix)
+	return ok && number != "" && strings.Trim(number, "0123456789") == ""
+}
+
 func partKey(path string) string {
 	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
 		return filepath.Join(dir, filepath.Base(path))
@@ -34,8 +39,34 @@ func CleanStaleTransfers(dir string) error {
 	cutoff := time.Now().Add(-staleTransferAge)
 	var failures []error
 	for _, entry := range entries {
-		number, ok := strings.CutPrefix(entry.Name(), ".snapover-incoming-")
-		if !ok || number == "" || strings.Trim(number, "0123456789") != "" || !entry.IsDir() {
+		if isStageName(entry.Name(), folderStagePrefix) && entry.IsDir() {
+			path := filepath.Join(dir, entry.Name())
+			if _, live := activeParts.Load(partKey(path)); live {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			if !info.ModTime().Before(cutoff) {
+				continue
+			}
+			// Only remove staged folders carrying our marker file.
+			marker, err := os.Lstat(filepath.Join(path, folderMarkerName))
+			if err != nil || !marker.Mode().IsRegular() || marker.Size() != 0 {
+				continue
+			}
+			children, err := os.ReadDir(path)
+			if err != nil || len(children) > 2 || (len(children) == 2 && (children[1].Name() != "root" || !children[1].IsDir())) {
+				continue
+			}
+			if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
+				failures = append(failures, err)
+			}
+			continue
+		}
+		if !isStageName(entry.Name(), ".snapover-incoming-") || !entry.IsDir() {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())

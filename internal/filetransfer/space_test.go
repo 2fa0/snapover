@@ -29,6 +29,15 @@ func TestDiskAdmission(t *testing.T) {
 	}
 }
 
+func TestCheckAvailableAllowsLargeFolderTotal(t *testing.T) {
+	if err := checkAvailable(5<<30, 10<<30); err != nil {
+		t.Fatalf("total folder size rejected despite enough free space: %v", err)
+	}
+	if err := checkAvailable(5<<30, 4<<30); err == nil {
+		t.Fatal("oversized folder accepted with insufficient free space")
+	}
+}
+
 func TestLargeSparseFileValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "large.bin")
 	f, err := os.Create(path)

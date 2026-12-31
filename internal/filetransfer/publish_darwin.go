@@ -6,3 +6,7 @@ import "golang.org/x/sys/unix"
 func publishFile(from, to string) error {
 	return unix.RenamexNp(from, to, unix.RENAME_EXCL)
 }
+
+func publishDir(from, to string) error {
+	return publishFile(from, to)
+}

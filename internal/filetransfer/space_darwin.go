@@ -7,6 +7,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func checkAvailableSpace(dir string, size int64) error {
+	var stat unix.Statfs_t
+	if err := unix.Statfs(dir, &stat); err != nil {
+		return fmt.Errorf("无法检查接收磁盘：%w", err)
+	}
+	available := stat.Bavail
+	if stat.Bsize > 0 {
+		available = saturatingMul(available, uint64(stat.Bsize))
+	}
+	return checkAvailable(size, available)
+}
+
 func checkDiskSpace(dir string, size int64) error {
 	var stat unix.Statfs_t
 	if err := unix.Statfs(dir, &stat); err != nil {

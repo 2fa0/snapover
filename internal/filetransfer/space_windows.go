@@ -5,6 +5,18 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func checkAvailableSpace(dir string, size int64) error {
+	path, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	var free, total, unused uint64
+	if err := windows.GetDiskFreeSpaceEx(path, &free, &total, &unused); err != nil {
+		return fmt.Errorf("无法检查接收磁盘：%w", err)
+	}
+	return checkAvailable(size, free)
+}
+
 func checkDiskSpace(dir string, size int64) error {
 	path, err := windows.UTF16PtrFromString(dir)
 	if err != nil {

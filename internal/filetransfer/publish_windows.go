@@ -14,3 +14,7 @@ func publishFile(from, to string) error {
 	// Without MOVEFILE_REPLACE_EXISTING, a concurrent destination is preserved.
 	return windows.MoveFileEx(source, target, windows.MOVEFILE_WRITE_THROUGH)
 }
+
+func publishDir(from, to string) error {
+	return publishFile(from, to)
+}
