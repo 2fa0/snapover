@@ -732,8 +732,9 @@ pauses it until you return. Turning the switch off or quitting stops it. If the
 system forbids simulated input for the screensaver timer, permissions are
 insufficient or the call fails, the reason is shown and background requests
 stop; domain policies, the registry and power plans are never modified. Verify
-the effect on a real Windows machine — it costs battery, and the steps are in
-[keep-awake-validation.md](keep-awake-validation.md) (Chinese).
+the effect on a real Windows machine. Keeping it awake increases power use.
+Compare the time to automatic lock with the switch off and on under the same
+power conditions. Press `Win+L` to confirm manual locking still works.
 
 ## Resource and memory bounds
 
