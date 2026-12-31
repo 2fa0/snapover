@@ -7,17 +7,15 @@
 <p align="center">
   <strong>Copy on Mac with <code>⌘C</code>. Paste on Windows with <code>Ctrl+V</code>.</strong><br>
   Text, screenshots, files, even whole folders.<br>
-  Direct over your local network · No account · Free and open source
+  Encrypted LAN direct · No account · Free and open source
 </p>
-
-<!-- Two-machine demo (screen recording GIF or MP4) goes here; use the screenshot until it exists. -->
 
 <p align="center">
   <img src="docs/images/showcase.png" alt="Snapover main window and quick paste" width="900" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for macOS</strong></a>&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for macOS</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for Windows</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/media/snapover_promo_v5.mp4"><strong>Watch Demo Video</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://2fa0.github.io/snapover/"><strong>Website</strong></a>
 </p>
 
 <p align="center">
@@ -39,15 +37,60 @@
 
 Apple's Universal Clipboard only works between Apple devices. Once a Mac and a Windows PC sit on the same desk, copying on one and pasting on the other is something the OS will not do for you.
 
-So every day turns into tiny detours: opening a chat app to message yourself a link, saving a screenshot just to send it over and dig through Downloads, or reaching for a USB stick and waiting on a cloud folder. Every extra step breaks the task you were actually doing.
+So every day turns into tiny detours: opening a chat app to message yourself a link, saving a screenshot just to send it over and dig through Downloads, or zipping folders and waiting on a cloud sync. Every extra step breaks the task you were actually doing.
 
-Snapover removes the middle steps. Put both computers on the same local network, pair them once, and go back to the habit you already have: copy here, paste there. No relay app to open, no file names to track, and no window to keep around.
+Snapover removes the middle steps. Put both computers on the same local network, pair them once, and go back to the habit you already have: copy here, paste there. It stays quietly in the menu bar or system tray, syncing even when the window is closed.
 
 ## What it looks like in practice
 
-- **Move files and whole folders across computers**: select a few files or an entire folder in Finder on Mac and press `⌘C`, switch to Windows Explorer and press `Ctrl+V`. The directory structure and files land intact — no zipping, uploading, or downloading.
-- **Paste screenshots straight into the other computer**: take a screenshot on Windows, switch back to Mac, and press `⌘V` right into your document or chat instead of saving, sending, and cleaning up Downloads later.
-- **Carry links, text, and snippets without thinking**: copy a verification code, a link, or a table snippet while working on one screen and paste it on the other — no more using a chat window as your personal scratchpad.
+- **Move files and whole folders across computers**: select a few files or an entire folder in Finder on Mac and press `⌘C`, switch to Windows Explorer and press `Ctrl+V`. The directory structure and empty folders land intact — no zipping, uploading, or downloading.
+- **Paste screenshots straight into the other computer**: take a screenshot on Windows, switch back to Mac, and press `⌘V` right into your document or chat with PNG transparency preserved — nothing left to clean out of Downloads.
+- **Carry links, code, and snippets without thinking**: copy a verification code, a link, or a terminal log on one screen and paste it on the other — no more using a chat window as your personal scratchpad.
+
+## Interface tour
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshot_main1.png" alt="Main window clipboard history with dual-pane text preview" /><br />
+      <sub><strong>Clipboard History</strong> · Grouped by date with line-numbered text preview</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshot_txt_preview.png" alt="Quick paste with hover preview" /><br />
+      <sub><strong>Quick Paste</strong> · Search with <code>⌥⌘V</code>, hover to preview, press Enter to paste</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshot_devices.png" alt="Devices topology, LocalSend, Tailscale, and Phone Access" /><br />
+      <sub><strong>Devices</strong> · LAN topology, Tailscale, LocalSend, and Phone Access</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshot_sendfile.png" alt="Direct file and folder transfer" /><br />
+      <sub><strong>Send File</strong> · Drag and drop large files or whole folders with transfer log</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>More screenshots (image preview & compact quick-paste panel)</strong></summary>
+
+<br>
+
+<table>
+  <tr>
+    <td align="center" width="60%">
+      <img src="docs/images/screenshot_main2.png" alt="Main window image preview" /><br />
+      <sub><strong>Image Preview</strong> · Side-by-side preview, standalone zoom viewer, and Save As</sub>
+    </td>
+    <td align="center" width="40%">
+      <img src="docs/images/screenshot_cliphistory.png" alt="Compact quick-paste panel" /><br />
+      <sub><strong>Compact Quick Paste</strong> · Thumbnails, color swatches, and source apps at a glance</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ## Install and pair
 
@@ -84,11 +127,11 @@ For manual sync, network selection, multiple devices and connection troubleshoot
 
 ## Clipboard history
 
-Everything you copy stays in your local history. When you need the item you copied two minutes ago — or a screenshot you forgot where you took — you do not have to switch back and hunt for it again.
+Everything you copy stays in your local history, grouped into Pinned, Today, Yesterday, and Earlier. When you need the item you copied two minutes ago — or a screenshot you forgot where you took — you do not have to switch back and hunt for it again.
 
-- Press `⌥⌘V` (`Alt+V` on Windows) to open quick history, type to search the full text, and press Enter to paste into the app in front of you.
-- Pin addresses, templates, or snippets you reuse often; the first nine paste with `⌘1`–`⌘9` (`Ctrl+1`–`Ctrl+9` on Windows).
-- Images and long text come with previews. Hover an image row for a larger version, or click **View Larger** to scale and pan it in its own window.
+- Press `⌥⌘V` (`Alt+V` on Windows) to open quick history, filter by full text or source app, and press Enter to paste into the app in front of you.
+- Pin addresses, templates, or snippets you reuse often (with optional notes); the first nine paste with `⌘1`–`⌘9` (`Ctrl+1`–`Ctrl+9` on Windows).
+- Images and long text come with hover previews. Click **View Larger** to zoom and pan in a frameless viewer, or save images directly to disk.
 - Entries stay for 1000 items or 30 days with a 2 GB budget, both adjustable in **Settings → History Storage**.
 
 | Action | macOS | Windows |
@@ -107,20 +150,21 @@ Every shortcut can be changed in Settings. Quick paste on macOS requires **Syste
 - **Direct encrypted connection**: devices talk directly over TLS 1.3 with no server in between. First pairing verifies a six-digit code confirmed on both computers; later connections check the pinned certificate, and unpairing revokes trust and closes the connection immediately.
 - **Passwords stay out**: content marked as sensitive by a password manager is neither saved to history nor sent.
 - **One-click Privacy Mode**: turn on **Privacy Mode** whenever you are handling sensitive data — local copies are not recorded and nothing is sent or received. Turning it off resumes from the next copy event without replaying what was ignored.
+- **Discovery visibility controls**: switch discovery between **Everyone**, **Paired Only**, or **Off** on the **Devices** page, and optionally hide your broadcast device name.
 - **Data stays on your machines**: clipboard data, paired-device records and history live locally (`~/Library/Application Support/Snapover` on macOS, `%AppData%\Snapover` on Windows). There is no telemetry and no automatic log upload, and logs never contain clipboard text, image bytes or private keys.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), rather than disclosing them in public.
 
 ## More controls and extras
 
 - **Copy and paste files and folders**: multi-selections and whole folders in Finder or Explorer paste across computers with directory structure and empty folders intact. A batch is capped at 20 MB by default, adjustable under **Settings → Clipboard Sync → Size Limits**.
-- **Send large files on purpose**: use Finder Services, Windows "Send to", or the main window to drop files straight into the peer's receiving folder without touching your clipboard. Multi-selection, pause, resume and reconnect all work, with no app-imposed size limit; only regular files are supported, so copy folders through the clipboard instead.
+- **Send large files and folders on purpose**: drag and drop in the **Send File** page, or use Finder Services and Windows "Send to", to deliver files or entire folders straight into the peer's receiving folder without touching your clipboard. Multi-selection, pause, resume, reconnect, and a local transfer log all work with no app-imposed size cap (CLI, LocalSend, and Phone Web send regular files only).
 - **Sync on your terms**: automatic or manual sync, pause, text only, exclude applications or switch the list to a whitelist, or ignore just the next copy — each has its own control.
 - **Work across networks**: when the two computers are on different networks, connect both to Tailscale and enable it in Snapover for an encrypted peer-to-peer link. Discovery and connection still use physical subnets by default.
 - **Standalone mode**: use Snapover purely for local clipboard history and quick paste, with no listening port and no network announcements.
-- **LocalSend interop**: turn on **LocalSend Compatibility** under **Settings → Phone & Sharing → LocalSend** to pick a nearby LocalSend device on the **Send File** page; received files go to the receiving folder.
+- **LocalSend interop**: turn on **LocalSend Compatibility** under **Settings → Phone & Sharing → LocalSend** to see and send to nearby LocalSend devices from the **Devices** and **Send File** pages; received files go to the receiving folder.
 - **Scan to get on phone**: right-click an item in history or Quick Paste and choose **Scan to get on phone**. Only that item is shared. Web Access can stay off. The share ends after five minutes or when the QR window closes. Use only on a trusted LAN.
-- **Web access from a phone**: turn on **Web Access** under **Settings → Phone & Sharing → Phone Access** and scan the QR code. Search recent previews, view images and download files or folder ZIPs on Android and iPhone. Send a file to a selected phone, or allow phones to send text, photos and files back. Web access uses plain HTTP. Enable it only on trusted networks.
-- **Other preferences**: custom shortcuts, English and Chinese interfaces, launch at login and automatic updates; on Windows, transfers can keep the machine awake.
+- **Web access from a phone**: turn on **Web Access** under **Settings → Phone & Sharing → Phone Access** and scan the QR code (with LAN adapter selection on multi-subnet setups). Search recent previews, view images and download files or folder ZIPs on Android and iPhone. Pick a connected phone directly from **Devices** or **Send File** to push files, or allow phones to send text, photos and files back. Web access uses plain HTTP. Enable it only on trusted networks.
+- **Other preferences**: custom shortcuts, separate light/dark color palettes, English and Chinese interfaces, launch at login and automatic updates; on Windows, transfers can keep the machine awake.
 
 Limits at a glance:
 
