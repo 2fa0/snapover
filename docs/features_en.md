@@ -383,11 +383,28 @@ the clipboard, use Windows "Send to", the macOS Finder service or the CLI. Once
 both sides run a version with sending and are connected, select one or several
 files, or drag them in, and they transfer one after another; ordinary files
 including empty ones are supported with no size limit in the app, bounded only
-by free disk space and the filesystem. Folders are still unsupported — copy and
-paste them instead. Batches up to 20 MiB send silently with a completion
+by free disk space and the filesystem. When both peers support folder transfers,
+the send page accepts mixed selections and preserves empty directories. Each
+tree is limited to 10,000 entries including its root and 64 levels below it.
+Symlinks and special files are rejected. If the peer lacks folder support,
+remove folders before sending the remaining files. The CLI, LocalSend and
+phone browser still accept only regular files for file transfers. Batches up to 20 MiB send silently with a completion
 notification; larger ones open a progress window that keeps the result. When no
 device is connected or a device needs confirmation, the send window opens so you
 can change files and send manually.
+
+The Transfer Log on the Send File page keeps up to 200 local records from
+the last 30 days and displays the latest 50. Records can include filenames,
+saved paths, device names, sizes and errors. File contents are excluded.
+Clearing the log leaves received files intact. A browser offer only makes
+files available for download. It cannot confirm that the phone saved them.
+Successful receives from the same peer into the same folder close together
+share a notification. On Windows, each new file notification replaces the previous one
+and reuses the same tray icon.
+
+In Devices, Paired Only stops mDNS advertising except while adding a device.
+Off also stops browsing. Manual addresses still work. Hiding the broadcast
+name leaves the device ID and platform visible.
 
 The "file copy sync limit" only affects copying files and folders, not sending.
 Peers on older versions still validate against their own limit; batches over
@@ -458,8 +475,7 @@ sends automatically. With no pairing, an offline device or a connection to a
 different device, the files stay in the send window with a prompt to connect or
 confirm, rather than waiting indefinitely and sending later.
 
-Multiple ordinary files are sent in order; folders or an in-flight transfer are
-reported instead of overwriting what is being sent. Settings → Storage & Files →
+Files and folders are sent in order. A second request during a transfer\nshows a warning and leaves the current batch intact. Settings → Storage & Files →
 File Transfer can disable the entry, and enabling it again or moving the
 executable updates the shortcut target on the next launch. The shortcut is
 created directly through the Windows Shell Link API without PowerShell; if that
@@ -487,9 +503,7 @@ When the app is running the request goes to the existing process; otherwise it
 launches in the background and tries the most recent paired device, sending
 automatically if that device connects within 10 seconds. With no paired device,
 a timeout or a connection to another device, the files are kept and the send
-window opens with a prompt to connect or confirm. As on Windows, several
-ordinary files are supported, and folders or a second request while sending are
-reported.
+window opens with a prompt to connect or confirm. As on Windows, requests can include multiple files or folders.\nA second request during a transfer shows a warning.
 
 Settings → Storage & Files → File Transfer can disable the service or "Refresh
 Finder service". macOS owns the menu: if the entry is missing or should be
