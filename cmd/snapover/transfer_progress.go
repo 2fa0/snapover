@@ -46,6 +46,7 @@ type transferProgress struct {
 	gen       uint64
 	glanced   bool
 	dismissed bool
+	speed     speedTracker
 }
 
 func (t transferProgress) bar() float64 {
@@ -126,10 +127,14 @@ func (t transferProgress) tone() progressTone {
 }
 
 func (t transferProgress) detail() string {
+	return t.detailFor(time.Now(), false)
+}
+
+func (t transferProgress) detailFor(now time.Time, en bool) string {
 	if t.total <= 0 || (t.phase != phaseSending && t.phase != phaseReceiving) {
 		return ""
 	}
-	return formatSize(int(t.done)) + " / " + formatSize(int(t.total))
+	return formatBytes(t.done) + " / " + formatBytes(t.total) + t.speed.Suffix(now, t.done, t.total, en)
 }
 
 func (t transferProgress) glanceable(now time.Time) bool {
@@ -154,13 +159,14 @@ func (t transferProgress) active() bool {
 }
 
 func (a *app) beginOrUpdateTransfer(id, kind, phase, name string, done, total int64, message string) {
+	now := time.Now()
 	same := a.transfer.itemID == id && a.transfer.kind == kind && a.transfer.active()
 	if !same {
 		a.transfer = transferProgress{
 			kind:    kind,
 			itemID:  id,
 			name:    name,
-			started: time.Now(),
+			started: now,
 			gen:     a.transfer.gen + 1,
 		}
 	}
@@ -175,15 +181,20 @@ func (a *app) beginOrUpdateTransfer(id, kind, phase, name string, done, total in
 		a.transfer.total = total
 	}
 	switch phase {
+	case phaseSending, phaseReceiving:
+		a.transfer.speed.Sample(now, done)
+	default:
+		a.transfer.speed.Reset()
+	}
+	switch phase {
 	case phaseComplete, phaseHistory, phaseError:
-		now := time.Now()
 		if a.transfer.glanced || a.transfer.total >= largeTransferBytes || (!a.transfer.started.IsZero() && now.Sub(a.transfer.started) >= transferGlanceAfter) {
 			a.transfer.glanced = true
 			a.transfer.hideAt = now.Add(transferDoneHold)
 		}
 	default:
 		a.transfer.hideAt = time.Time{}
-		if a.transfer.glanceable(time.Now()) {
+		if a.transfer.glanceable(now) {
 			a.transfer.glanced = true
 		}
 	}
@@ -289,11 +300,17 @@ func (a *app) applyFileTransfer(n clipsync.Notice) {
 	case phasePacking, phaseSending, phaseWaiting, phaseReceiving, phaseUnpacking:
 		// One transfer per direction can be active. Keep the first in the HUD.
 		if a.transfer.active() && a.transfer.kind != kind {
+			now := time.Now()
 			t := &a.otherTransfer
 			if t.itemID != n.ItemID || !t.active() {
-				*t = transferProgress{itemID: n.ItemID, kind: kind, started: time.Now()}
+				*t = transferProgress{itemID: n.ItemID, kind: kind, started: now}
 			}
 			t.phase, t.name, t.done, t.total = n.FileState, n.FileName, n.FileDone, n.FileTotal
+			if n.FileState == phaseSending || n.FileState == phaseReceiving {
+				t.speed.Sample(now, n.FileDone)
+			} else {
+				t.speed.Reset()
+			}
 			return
 		}
 	default:
@@ -327,6 +344,11 @@ func (a *app) pumpTransfer(c *ui.Context) {
 		a.clearTransfer()
 		return
 	}
+	if a.transfer.phase == phaseSending || a.transfer.phase == phaseReceiving {
+		if d, ok := a.transfer.speed.StallIn(now); ok {
+			c.After(d)
+		}
+	}
 	if glanced {
 		if !a.transfer.glanced {
 			a.transfer.glanced = true
@@ -356,6 +378,9 @@ func (a *app) sidebarTransfer(c *ui.Context, t *ui.Theme) {
 	}
 	ui.Text(c, a.tr(label)).FontSize(11).TextColor(t.TextMuted).MaxLines(3).Tooltip(a.tr(label)).ContentTransition(ui.ContentTransition{})
 	progressBar(c, a.transfer.bar(), a.transfer.tone(), a.tr("文件同步进度"))
+	if detail := a.transfer.detailFor(time.Now(), a.isEN()); detail != "" {
+		ui.Text(c, detail).FontSize(10).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+	}
 }
 
 func (a *app) canShowTransferHUD() bool {
@@ -409,11 +434,17 @@ func (a *app) syncTransferHUD() {
 
 func (a *app) transferView(c *ui.Context) {
 	t := c.Theme()
+	now := time.Now()
+	if a.transfer.phase == phaseSending || a.transfer.phase == phaseReceiving {
+		if d, ok := a.transfer.speed.StallIn(now); ok {
+			c.After(d)
+		}
+	}
 	ui.Column(c).Fill().Padding(16).Gap(10).Background(t.Background).Children(func() {
 		ui.Text(c, a.tr(a.transfer.label())).Bold().MaxLines(2)
 		progressBar(c, a.transfer.bar(), a.transfer.tone(), a.tr("文件同步进度"))
-		if detail := a.transfer.detail(); detail != "" {
-			ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted)
+		if detail := a.transfer.detailFor(now, a.isEN()); detail != "" {
+			ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		}
 	})
 }
