@@ -261,3 +261,37 @@ func TestThemeDefaultsAndNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestThemePaletteDefaultsAndNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		json      string
+		wantLight string
+		wantDark  string
+	}{
+		{`{}`, LightThemeDefault, DarkThemeDefault},
+		{`{"light_theme":"paper","dark_theme":"nord"}`, LightThemePaper, DarkThemeNord},
+		{`{"light_theme":"sage","dark_theme":"catppuccin"}`, LightThemeSage, DarkThemeCatppuccin},
+		{`{"light_theme":"lavender","dark_theme":"forest"}`, LightThemeLavender, DarkThemeForest},
+		{`{"light_theme":"rose","dark_theme":"amber"}`, LightThemeRose, DarkThemeAmber},
+		{`{"light_theme":"unknown","dark_theme":"unknown"}`, LightThemeDefault, DarkThemeDefault},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.json), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Values.LightTheme != tc.wantLight || f.Values.DarkTheme != tc.wantDark {
+			t.Fatalf("%s: got (%q, %q), want (%q, %q)", tc.json, f.Values.LightTheme, f.Values.DarkTheme, tc.wantLight, tc.wantDark)
+		}
+		if err := f.Save(); err != nil {
+			t.Fatal(err)
+		}
+		reloaded, err := Load(dir)
+		if err != nil || reloaded.Values.LightTheme != tc.wantLight || reloaded.Values.DarkTheme != tc.wantDark {
+			t.Fatalf("palettes not preserved: %+v, %v", reloaded, err)
+		}
+	}
+}

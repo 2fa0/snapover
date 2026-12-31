@@ -340,8 +340,8 @@ reworked; the history-layer implementation is kept.
   English, switching the interface, menus and update window together; history
   bodies, file names and device names keep their original text.
 - Settings → General & Appearance → Appearance offers Follow System, Light and
-  Dark. It follows the system by default; changes apply to all windows immediately
-  and persist across restarts.
+  Dark. It follows the system by default. You can choose separate light and dark
+  palettes. Changes apply to all windows immediately and persist across restarts.
 - Launching opens the main window, whose menu and sidebar are the same three
   pages: Settings, Devices and History. It starts on Devices, and `-peer` fills
   the manual address field and starts connecting.

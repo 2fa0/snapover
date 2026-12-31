@@ -667,6 +667,18 @@ var enStrings = map[string]string{
 	"浅色":                     "Light",
 	"深色":                     "Dark",
 	"跟随系统":                   "Follow System",
+	"浅色配色":                   "Light Palette",
+	"深色配色":                   "Dark Palette",
+	"经典蓝":                    "Classic Blue",
+	"暖纸":                     "Paper",
+	"鼠尾草":                    "Sage",
+	"暮紫":                     "Lavender",
+	"蔷薇":                     "Rose",
+	"经典灰":                    "Classic Slate",
+	"北极夜":                    "Nord",
+	"暮光":                     "Mocha",
+	"松影":                     "Forest",
+	"暖炭":                     "Amber",
 
 	// Tray & Menu Bar Icon
 	"菜单栏图标": "Menu Bar Icon",

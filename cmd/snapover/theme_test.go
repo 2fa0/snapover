@@ -66,3 +66,52 @@ func TestThemeSaveFailureKeepsPreviousChoice(t *testing.T) {
 		t.Fatal("failed save changed the active theme")
 	}
 }
+
+func TestThemePaletteSwitchAndPersist(t *testing.T) {
+	prevLight, prevDark := currentThemePalettes()
+	t.Cleanup(func() { configureThemePalettes(prevLight, prevDark) })
+
+	a := interfaceTestApp(t)
+	tester := ui.NewTester(a.themeSettings, 700, 300)
+	clickInterface(t, tester, "暖纸")
+	clickInterface(t, tester, "北极夜")
+
+	saved, err := settings.Load(filepath.Dir(a.cfg.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Values.LightTheme != settings.LightThemePaper || saved.Values.DarkTheme != settings.DarkThemeNord {
+		t.Fatalf("saved palettes = (%q, %q), want (%q, %q)", saved.Values.LightTheme, saved.Values.DarkTheme, settings.LightThemePaper, settings.DarkThemeNord)
+	}
+
+	light := snapoverTheme(&ui.Theme{Dark: false})
+	if light.Accent != lookupPalette(lightThemePalettes, settings.LightThemePaper).Accent {
+		t.Fatalf("light accent = %v, want paper accent", light.Accent)
+	}
+	dark := snapoverTheme(&ui.Theme{Dark: true})
+	if dark.Accent != lookupPalette(darkThemePalettes, settings.DarkThemeNord).Accent {
+		t.Fatalf("dark accent = %v, want nord accent", dark.Accent)
+	}
+}
+
+func TestThemePaletteSaveFailureKeepsPreviousChoice(t *testing.T) {
+	prevLight, prevDark := currentThemePalettes()
+	t.Cleanup(func() { configureThemePalettes(prevLight, prevDark) })
+	configureThemePalettes(settings.LightThemeDefault, settings.DarkThemeDefault)
+
+	a := interfaceTestApp(t)
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.Path = filepath.Join(blocked, "settings.json")
+
+	a.saveThemePaletteChoice(false, settings.LightThemeRose)
+	if a.cfg.Values.LightTheme != settings.LightThemeDefault || a.themeError == "" {
+		t.Fatalf("failed light save changed choice or lost error: %q, %q", a.cfg.Values.LightTheme, a.themeError)
+	}
+	gotLight, gotDark := currentThemePalettes()
+	if gotLight != settings.LightThemeDefault || gotDark != settings.DarkThemeDefault {
+		t.Fatalf("active palettes changed on failure: (%q, %q)", gotLight, gotDark)
+	}
+}

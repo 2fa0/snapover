@@ -41,6 +41,22 @@ const (
 	ThemeDark  = "dark"
 )
 
+const (
+	LightThemeDefault  = ""
+	LightThemePaper    = "paper"
+	LightThemeSage     = "sage"
+	LightThemeLavender = "lavender"
+	LightThemeRose     = "rose"
+)
+
+const (
+	DarkThemeDefault    = ""
+	DarkThemeNord       = "nord"
+	DarkThemeCatppuccin = "catppuccin"
+	DarkThemeForest     = "forest"
+	DarkThemeAmber      = "amber"
+)
+
 // The quick history window keeps the flyout defaults until the user drags it
 // to another size. The bounds keep it usable: it must still show a few rows,
 // and it cannot grow beyond what the work area can hold.
@@ -91,6 +107,8 @@ type Values struct {
 	HistoryMaxMB int    `json:"history_max_mb"`
 	Language     string `json:"language,omitempty"`
 	Theme        string `json:"theme,omitempty"`
+	LightTheme   string `json:"light_theme,omitempty"`
+	DarkTheme    string `json:"dark_theme,omitempty"`
 
 	WindowsNetworkGuideDismissed bool `json:"windows_network_guide_dismissed,omitempty"`
 	MacNetworkGuideDismissed     bool `json:"mac_network_guide_dismissed,omitempty"`
@@ -134,6 +152,8 @@ func Load(dataDir string) (*File, error) {
 	f.Values.MenuBarIcon = clampMenuBarIcon(f.Values.MenuBarIcon)
 	f.Values.Language = normalizeLanguage(f.Values.Language)
 	f.Values.Theme = normalizeTheme(f.Values.Theme)
+	f.Values.LightTheme = normalizeLightTheme(f.Values.LightTheme)
+	f.Values.DarkTheme = normalizeDarkTheme(f.Values.DarkTheme)
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
 	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
@@ -159,6 +179,8 @@ func (f *File) Save() error {
 	f.Values.MenuBarIcon = clampMenuBarIcon(f.Values.MenuBarIcon)
 	f.Values.Language = normalizeLanguage(f.Values.Language)
 	f.Values.Theme = normalizeTheme(f.Values.Theme)
+	f.Values.LightTheme = normalizeLightTheme(f.Values.LightTheme)
+	f.Values.DarkTheme = normalizeDarkTheme(f.Values.DarkTheme)
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
 	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
@@ -202,6 +224,24 @@ func normalizeTheme(theme string) string {
 		return theme
 	default:
 		return ThemeAuto
+	}
+}
+
+func normalizeLightTheme(name string) string {
+	switch name {
+	case LightThemePaper, LightThemeSage, LightThemeLavender, LightThemeRose:
+		return name
+	default:
+		return LightThemeDefault
+	}
+}
+
+func normalizeDarkTheme(name string) string {
+	switch name {
+	case DarkThemeNord, DarkThemeCatppuccin, DarkThemeForest, DarkThemeAmber:
+		return name
+	default:
+		return DarkThemeDefault
 	}
 }
 

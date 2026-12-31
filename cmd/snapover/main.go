@@ -187,6 +187,7 @@ func main() {
 	}
 	configureLanguage(cfg.Values.Language)
 	configureTheme(cfg.Values.Theme)
+	configureThemePalettes(cfg.Values.LightTheme, cfg.Values.DarkTheme)
 	if cfg.Values.Standalone {
 		if peerAddr != "" {
 			log.Info("单机模式已开启，忽略 -peer", "peer", peerAddr)
