@@ -1,7 +1,7 @@
 (() => {
   const REPO = '2fa0/snapover';
   const LATEST_PAGE = `https://github.com/${REPO}/releases/latest`;
-  const FALLBACK_VERSION = 'v0.13.2';
+  const FALLBACK_VERSION = 'v0.13.4';
   const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const i18n = {
@@ -10,6 +10,7 @@
       pageDesc: 'Snapover 是一款使用 Go 与原生控件构建的局域网剪贴板同步工具。支持 macOS 13+ 与 Windows 10/11，文字、截图、文件与整个文件夹直连同步，无需账号，免费开源。',
       skip: '跳到正文',
       'nav.label': '主导航',
+      'nav.demo': '演示预览',
       'nav.history': '复制历史',
       'nav.setup': '安装配对',
       'nav.security': '隐私安全',
@@ -17,21 +18,37 @@
       'theme.toggle': '切换浅色或深色主题',
       'theme.dark': '深色',
       'theme.light': '浅色',
-      'hero.meta': '· macOS 13+ / Windows 10/11 · Apache-2.0 开源',
+      'hero.meta': '· macOS 13+ / Windows 10/11 · 局域网加密直连 · Apache-2.0 开源',
       'hero.title': '在 Mac 上 <kbd>⌘C</kbd>，<br>在 Windows 上 <kbd>Ctrl+V</kbd>。',
-      'hero.lead': '文字、截图、文件与整个文件夹。同一局域网配对一次，复制即粘贴。',
+      'hero.lead': '文字、截图、文件与整个文件夹。同一局域网配对一次，复制即粘贴，无需账号也不经云端。',
       'hero.dlDefault': '下载最新版本',
       'hero.dlMacArm': '下载 macOS 版（Apple Silicon）',
       'hero.dlMacIntel': '下载 macOS 版（Intel）',
       'hero.dlWin': '下载 Windows 版（x64）',
+      'hero.watchDemo': '观看演示视频',
       'hero.allPlatforms': '查看全部安装包',
+      'stage.tabsLabel': '演示视频与界面截图',
+      'stage.tabVideo': '演示视频',
+      'stage.tabMain1': '复制历史',
+      'stage.tabMain2': '图片预览',
+      'stage.tabQuick': '快捷粘贴',
+      'stage.tabDevices': '连接设备',
+      'stage.tabSendfile': '发送文件',
+      'stage.playAria': '播放演示视频',
+      'stage.playBtn': '播放演示视频',
+      'stage.capVideo': '快速了解 Mac 与 Windows 跨机复制粘贴、文件夹同步与大文件直传。',
+      'stage.capMain1': '按日期分组的本机复制历史，右侧双栏实时预览长文本与行号。',
+      'stage.capMain2': '截图缩略图与原图双栏预览，支持无边框独立窗口缩放与另存为。',
+      'stage.capQuick': '按下 ⌥⌘V 随手搜索内容或来源应用，悬停即预览、回车直接贴。',
+      'stage.capDevices': '清晰查看局域网配对拓扑、LocalSend、Tailscale 跨网直连与手机网页访问。',
+      'stage.capSendfile': '拖拽或选取大文件与整个文件夹直传对方接收目录，附带本地收发记录。',
       'bridge.tabText': '文字与代码',
       'bridge.tabImage': '截图',
       'bridge.tabFolder': '整个文件夹',
       'history.title': '剪贴板历史与快速粘贴',
-      'history.desc': '复制过的内容都留在本机。随时唤出搜索，回车直接贴进当前应用。',
-      'history.li1': '图片悬停出大图，支持独立窗口缩放与平移',
-      'history.li2': '默认保留 1000 条 / 30 天 / 2 GB，置顶条目不自动清理',
+      'history.desc': '复制过的内容按日期分组留在本机。随时唤出全文或按来源应用筛选，回车直接贴进当前应用。',
+      'history.li1': '长文本与图片悬停即预览，支持无边框独立窗口缩放平移与另存为',
+      'history.li2': '默认保留 1000 条 / 30 天 / 2 GB，置顶条目可加备注且不自动清理',
       'history.li3': '全部快捷键可在设置里自定义；macOS 快捷粘贴需辅助功能权限',
       'history.tableTitle': '默认快捷键',
       'shortcuts.open': '唤出快速历史',
@@ -59,10 +76,10 @@
       'security.i1Desc': '首次核对六位校验码，后续校验固定证书指纹，解绑立即断开。',
       'security.i2Title': '自动跳过密码',
       'security.i2Desc': '密码管理器标记的敏感条目不入历史，也不发送。',
-      'security.i3Title': '一键隐私模式',
-      'security.i3Desc': '开启期间不记录、不收发，关闭后不补发期间内容。',
+      'security.i3Title': '隐私模式与可见性控制',
+      'security.i3Desc': '一键暂停记录与收发；支持仅对已配对设备可见或隐藏广播设备名。',
       'security.i4Title': '纯本地，零遥测',
-      'security.i4Desc': '日志不记录剪贴板正文、图片字节或私钥。',
+      'security.i4Desc': '数据只存在本机，日志不记录剪贴板正文、图片字节或私钥。',
       'limits.summary': '查看默认容量上限与已知限制（文字 1 MB / 图片 20 MB / RDP 说明）',
       'limits.colItem': '项目',
       'limits.colDefault': '默认值',
@@ -77,16 +94,16 @@
       'limits.r4Note': '超限先清未置顶，置顶永久保留',
       'limits.foot': 'Windows 远程桌面（RDP）请关闭剪贴板共享，避免 rdpclip.exe 覆盖已接收内容；暂不内置公网中继与富文本同步。',
       'more.title': '不止剪贴板：大文件、手机与命令行',
-      'more.m1Title': '主动发送大文件',
-      'more.m1Desc': '直发对端接收目录，不改剪贴板，支持断点续传且无大小上限。',
-      'more.m2Title': '按习惯控制同步',
-      'more.m2Desc': '手动同步、暂停、只同步文字、应用黑白名单，独立开关。',
+      'more.m1Title': '主动发送大文件与文件夹',
+      'more.m1Desc': '拖拽或右键直发对端接收目录，不改剪贴板，支持暂停续传、收发记录且无大小上限。',
+      'more.m2Title': '按习惯控制同步与外观',
+      'more.m2Desc': '手动同步、暂停、只同步文字、应用黑白名单，支持浅色与深色独立配色。',
       'more.m3Title': 'Tailscale 跨网络直连',
       'more.m3Desc': '不在同一局域网时，开启 Tailscale 即可继续点对点加密同步。',
       'more.m4Title': 'LocalSend 互通',
-      'more.m4Desc': '开启兼容后可直接与附近的 LocalSend 设备互传文件。',
+      'more.m4Desc': '开启兼容后，在设备页与发送页直接与附近的 LocalSend 设备互传文件。',
       'more.m5Title': '手机扫码与网页访问',
-      'more.m5Desc': '单条 5 分钟扫码分享，或按需开启局域网网页与手机互传。',
+      'more.m5Desc': '单条 5 分钟扫码分享，或开启局域网网页访问与手机互传，支持多网段网卡选择。',
       'more.m6Title': '单机模式',
       'more.m6Desc': '仅保留本机历史与快速粘贴，不监听端口也不广播设备。',
       'cli.title': '内置命令行 snapover-cli',
@@ -100,7 +117,7 @@
       'compare.colFit': '更合适的选择',
       'compare.r1': '只在一台 Mac 上管理复制历史',
       'compare.r2': '只在一台 Windows 上管理复制历史',
-      'compare.r3': '偶尔在手机与电脑之间发文件',
+      'compare.r3': '偶尔在设备之间发文件',
       'compare.r4': '两台电脑摆在同一个桌面，文字、截图、文件、历史、终端高频来回走',
       'closing.title': '在两台电脑上装上 Snapover',
       'closing.desc': '免费开源，Go 原生构建，下载即可使用。',
@@ -115,6 +132,7 @@
       pageDesc: 'Snapover is a native LAN clipboard sync tool built with Go for macOS 13+ and Windows 10/11. Sync text, screenshots, files and whole folders directly over your local network with no account.',
       skip: 'Skip to content',
       'nav.label': 'Main navigation',
+      'nav.demo': 'Demo',
       'nav.history': 'History',
       'nav.setup': 'Install',
       'nav.security': 'Privacy',
@@ -122,21 +140,37 @@
       'theme.toggle': 'Toggle color theme',
       'theme.dark': 'Dark',
       'theme.light': 'Light',
-      'hero.meta': '· macOS 13+ / Windows 10/11 · Apache-2.0 Open Source',
+      'hero.meta': '· macOS 13+ / Windows 10/11 · Encrypted LAN Direct · Apache-2.0',
       'hero.title': 'Copy on Mac with <kbd>⌘C</kbd>.<br>Paste on Windows with <kbd>Ctrl+V</kbd>.',
-      'hero.lead': 'Text, screenshots, files, and whole folders. Pair once on your LAN, then copy here and paste there.',
+      'hero.lead': 'Text, screenshots, files, and whole folders. Pair once on your LAN — copy here, paste there, with no account or cloud.',
       'hero.dlDefault': 'Download Latest',
       'hero.dlMacArm': 'Download for macOS (Apple Silicon)',
       'hero.dlMacIntel': 'Download for macOS (Intel)',
       'hero.dlWin': 'Download for Windows (x64)',
+      'hero.watchDemo': 'Watch Demo Video',
       'hero.allPlatforms': 'All installers',
+      'stage.tabsLabel': 'Demo video and interface screenshots',
+      'stage.tabVideo': 'Demo Video',
+      'stage.tabMain1': 'History',
+      'stage.tabMain2': 'Images',
+      'stage.tabQuick': 'Quick Paste',
+      'stage.tabDevices': 'Devices',
+      'stage.tabSendfile': 'Send Files',
+      'stage.playAria': 'Play demo video',
+      'stage.playBtn': 'Play Demo Video',
+      'stage.capVideo': 'Quick walkthrough of Mac/Windows clipboard sync, whole-folder copy, and direct large-file transfers.',
+      'stage.capMain1': 'Local clipboard history grouped by date with a side-by-side line-numbered text preview.',
+      'stage.capMain2': 'Image thumbnails with side-by-side preview, frameless zoom viewer, and Save As.',
+      'stage.capQuick': 'Press ⌥⌘V to search text or source apps, hover to preview, and press Enter to paste.',
+      'stage.capDevices': 'Live LAN topology, LocalSend devices, Tailscale direct links, and Phone Web Access in one view.',
+      'stage.capSendfile': 'Drag and drop large files or whole folders straight to the peer receiving folder, with a local transfer log.',
       'bridge.tabText': 'Text & Code',
       'bridge.tabImage': 'Screenshot',
       'bridge.tabFolder': 'Whole Folder',
       'history.title': 'Clipboard history and quick paste',
-      'history.desc': 'Everything you copy stays local. Pull up search and press Enter to paste right into the active app.',
-      'history.li1': 'Hover image previews plus a zoomable standalone viewer',
-      'history.li2': 'Keeps 1000 items / 30 days / 2 GB; pinned items stay',
+      'history.desc': 'Everything you copy stays local and grouped by date. Filter by text or source app, then press Enter to paste.',
+      'history.li1': 'Hover previews for long text and images, plus a frameless zoom viewer and Save As',
+      'history.li2': 'Keeps 1000 items / 30 days / 2 GB; pinned items support custom notes and never auto-prune',
       'history.li3': 'All shortcuts are customizable; macOS quick paste needs Accessibility permission',
       'history.tableTitle': 'Default shortcuts',
       'shortcuts.open': 'Open quick history',
@@ -164,10 +198,10 @@
       'security.i1Desc': 'Six-digit code on first pair, pinned certificate afterwards; unpairing revokes trust immediately.',
       'security.i2Title': 'Passwords stay out',
       'security.i2Desc': 'Sensitive items from password managers are never saved or sent.',
-      'security.i3Title': 'One-click Privacy Mode',
-      'security.i3Desc': 'Pauses recording and sync; turning it off never replays skipped copies.',
+      'security.i3Title': 'Privacy Mode & visibility controls',
+      'security.i3Desc': 'Pause recording and sync in one click, limit discovery to paired devices, or hide your broadcast name.',
       'security.i4Title': 'Local storage, zero telemetry',
-      'security.i4Desc': 'Logs never include clipboard text, image bytes, or private keys.',
+      'security.i4Desc': 'All data stays local; logs never include clipboard text, image bytes, or private keys.',
       'limits.summary': 'View default size limits & known notes (1 MB text / 20 MB image / RDP)',
       'limits.colItem': 'Item',
       'limits.colDefault': 'Default',
@@ -182,16 +216,16 @@
       'limits.r4Note': 'Unpinned items prune first; pinned stay',
       'limits.foot': 'Disable clipboard sharing in Windows RDP sessions so rdpclip.exe does not overwrite received items. Internet relaying and rich-text sync are not built in.',
       'more.title': 'Beyond clipboard: large files, phones, and CLI',
-      'more.m1Title': 'Send large files on purpose',
-      'more.m1Desc': 'Drop straight into the peer folder without touching your clipboard, with resume and no size cap.',
-      'more.m2Title': 'Sync on your terms',
-      'more.m2Desc': 'Manual sync, pause, text-only, and per-app allow or exclude lists.',
+      'more.m1Title': 'Send large files & folders on purpose',
+      'more.m1Desc': 'Drag and drop straight to the peer folder without touching your clipboard, with resume, transfer log, and no size cap.',
+      'more.m2Title': 'Sync & theme on your terms',
+      'more.m2Desc': 'Manual sync, pause, text-only, per-app allow/exclude lists, and separate light/dark color palettes.',
       'more.m3Title': 'Tailscale across networks',
       'more.m3Desc': 'Keep encrypted peer-to-peer sync working across networks when enabled.',
       'more.m4Title': 'LocalSend interop',
-      'more.m4Desc': 'Send and receive files with nearby LocalSend devices when enabled.',
+      'more.m4Desc': 'See and exchange files with nearby LocalSend devices right from Devices and Send File.',
       'more.m5Title': 'Phone QR & web access',
-      'more.m5Desc': 'Share one item via a 5-minute QR code, or opt into LAN web access from Android and iPhone.',
+      'more.m5Desc': 'Share one item via a 5-minute QR code, or opt into LAN web access with adapter selection.',
       'more.m6Title': 'Standalone mode',
       'more.m6Desc': 'Local history and quick paste only, with no listening port or network broadcast.',
       'cli.title': 'Built-in snapover-cli',
@@ -262,10 +296,20 @@
     }
   };
 
+  const stageItems = {
+    video: { type: 'video', captionKey: 'stage.capVideo' },
+    main1: { type: 'image', src: './assets/screenshot_main1.png', captionKey: 'stage.capMain1', altZh: 'Snapover 复制历史与双栏文本预览', altEn: 'Snapover clipboard history with dual-pane text preview' },
+    main2: { type: 'image', src: './assets/screenshot_main2.png', captionKey: 'stage.capMain2', altZh: 'Snapover 图片缩略图与大图预览', altEn: 'Snapover image thumbnails and preview' },
+    quick: { type: 'image', src: './assets/screenshot_txt_preview.png', captionKey: 'stage.capQuick', altZh: 'Snapover 快捷粘贴与悬停预览', altEn: 'Snapover quick paste with hover preview' },
+    devices: { type: 'image', src: './assets/screenshot_devices.png', captionKey: 'stage.capDevices', altZh: 'Snapover 连接设备拓扑与多端互通', altEn: 'Snapover devices topology, LocalSend, Tailscale, and Phone Access' },
+    sendfile: { type: 'image', src: './assets/screenshot_sendfile.png', captionKey: 'stage.capSendfile', altZh: 'Snapover 主动发送大文件与文件夹', altEn: 'Snapover direct file and folder transfer' }
+  };
+
   const demoKeys = ['text', 'image', 'folder'];
   let currentLang = detectInitialLang();
   let detectedPlatform = detectPlatform();
   let currentDemo = 'text';
+  let currentStage = 'video';
   let bridgeTimers = [];
   let bridgeAutoTimer = null;
   let bridgeHovering = false;
@@ -472,11 +516,11 @@
       if (dict[key] !== undefined) el.setAttribute('aria-label', dict[key]);
     });
 
-    const showcase = document.getElementById('showcase-img');
-    if (showcase) {
-      showcase.src = lang === 'zh' ? './assets/showcase_zh.png' : './assets/showcase.png';
-      showcase.alt = dict.showcaseAlt;
+    const promoVideo = document.getElementById('promo-video');
+    if (promoVideo) {
+      promoVideo.poster = lang === 'zh' ? './assets/showcase_zh.png' : './assets/showcase.png';
     }
+    applyStageTab(currentStage);
 
     const suffix = lang === 'zh' ? '' : '_en';
     const docCli = document.getElementById('doc-cli-link');
@@ -494,6 +538,7 @@
     renderBridgeStatic(currentDemo);
     window.requestAnimationFrame(() => {
       moveSegThumb(document.getElementById('bridge-tabs'));
+      moveSegThumb(document.getElementById('stage-tabs'));
       moveSegThumb(document.getElementById('os-tabs'));
     });
   }
@@ -623,6 +668,36 @@
       });
     });
 
+    document.querySelectorAll('#stage-tabs .seg-btn[data-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => applyStageTab(btn.dataset.stage));
+    });
+
+    document.querySelectorAll('a[href="#demo"]').forEach((link) => {
+      link.addEventListener('click', () => {
+        if (currentStage !== 'video') applyStageTab('video');
+      });
+    });
+
+    const promoVideo = document.getElementById('promo-video');
+    const videoShell = document.getElementById('video-shell');
+    const playBtn = document.getElementById('video-play-btn');
+    if (promoVideo && videoShell && playBtn) {
+      playBtn.addEventListener('click', () => {
+        promoVideo.play().catch(() => {});
+      });
+      promoVideo.addEventListener('play', () => {
+        videoShell.classList.add('is-playing');
+      });
+      promoVideo.addEventListener('pause', () => {
+        if (promoVideo.currentTime === 0 || promoVideo.ended) {
+          videoShell.classList.remove('is-playing');
+        }
+      });
+      promoVideo.addEventListener('ended', () => {
+        videoShell.classList.remove('is-playing');
+      });
+    }
+
     const bridge = document.getElementById('sync-bridge');
     if (bridge) {
       bridge.addEventListener('mouseenter', () => { bridgeHovering = true; });
@@ -652,8 +727,44 @@
 
     window.addEventListener('resize', () => {
       moveSegThumb(document.getElementById('bridge-tabs'));
+      moveSegThumb(document.getElementById('stage-tabs'));
       moveSegThumb(document.getElementById('os-tabs'));
     });
+  }
+
+  function applyStageTab(key) {
+    const item = stageItems[key] || stageItems.video;
+    currentStage = stageItems[key] ? key : 'video';
+    const container = document.getElementById('stage-tabs');
+    document.querySelectorAll('#stage-tabs .seg-btn[data-stage]').forEach((btn) => {
+      const active = btn.dataset.stage === currentStage;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    moveSegThumb(container);
+
+    const videoPanel = document.getElementById('stage-panel-video');
+    const imgPanel = document.getElementById('stage-panel-img');
+    const stageImg = document.getElementById('stage-img');
+    const caption = document.getElementById('stage-caption');
+    const promoVideo = document.getElementById('promo-video');
+
+    if (caption && i18n[currentLang][item.captionKey]) {
+      caption.textContent = i18n[currentLang][item.captionKey];
+    }
+
+    if (item.type === 'video') {
+      if (videoPanel) videoPanel.hidden = false;
+      if (imgPanel) imgPanel.hidden = true;
+    } else {
+      if (promoVideo && !promoVideo.paused) promoVideo.pause();
+      if (videoPanel) videoPanel.hidden = true;
+      if (imgPanel) imgPanel.hidden = false;
+      if (stageImg) {
+        stageImg.src = item.src;
+        stageImg.alt = currentLang === 'zh' ? item.altZh : item.altEn;
+      }
+    }
   }
 
   initTheme();
