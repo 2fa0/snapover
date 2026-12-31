@@ -11,11 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase.png" alt="Snapover main window and quick paste" width="900" />
-</p>
-
-<p align="center">
-  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for macOS</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for Windows</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/media/snapover_promo_v5.mp4"><strong>Watch Demo Video</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://2fa0.github.io/snapover/"><strong>Website</strong></a>
+  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for macOS</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>Download for Windows</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://2fa0.github.io/snapover/"><strong>Website</strong></a>
 </p>
 
 <p align="center">
@@ -30,6 +26,8 @@
 <p align="center">
   <strong>English</strong> | <a href="README.md">简体中文</a>
 </p>
+
+<p align="center"><a href="docs/media/snapover_promo_v5.mp4"><strong>Watch Demo Video</strong></a></p>
 
 ---
 

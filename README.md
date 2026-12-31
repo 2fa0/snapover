@@ -11,11 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase_zh.png" alt="Snapover 主界面与快速粘贴" width="900" />
-</p>
-
-<p align="center">
-  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>下载 macOS 版</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>下载 Windows 版</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/media/snapover_promo_v5.mp4"><strong>观看演示视频</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://2fa0.github.io/snapover/"><strong>在线官网</strong></a>
+  <a href="https://github.com/2fa0/snapover/releases/latest"><strong>下载 macOS 版</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://github.com/2fa0/snapover/releases/latest"><strong>下载 Windows 版</strong></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://2fa0.github.io/snapover/"><strong>在线官网</strong></a>
 </p>
 
 <p align="center">
@@ -30,6 +26,8 @@
 <p align="center">
   <strong>简体中文</strong> | <a href="README_en.md">English</a>
 </p>
+
+<p align="center"><a href="docs/media/snapover_promo_v5.mp4"><strong>观看演示视频</strong></a></p>
 
 ---
 
