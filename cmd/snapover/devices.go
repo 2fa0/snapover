@@ -10,6 +10,7 @@ import (
 	"github.com/2fa0/snapover/internal/discovery"
 	"github.com/2fa0/snapover/internal/identity"
 	"github.com/2fa0/snapover/internal/lan"
+	"github.com/2fa0/snapover/internal/settings"
 	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/egoist/mygo/ui"
 )
@@ -46,11 +47,13 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 			if capsulePrimaryButton(c, tabPlusIcon, a.tr("添加设备"), false).Clicked() {
 				a.engine.SetPairing(true)
 				a.pairSearchStarted = time.Now()
+				a.wakeDiscovery()
 				a.retryDiscovery()
 				a.status = "正在添加设备"
 			}
 		} else if capsulePillButton(c, a.tr("取消添加"), false, false).Clicked() {
 			a.engine.SetPairing(false)
+			a.wakeDiscovery()
 			if !a.isPaired(a.targetPeerID) {
 				a.stopDial()
 			}
@@ -499,6 +502,43 @@ func (a *app) localSendTopologyRow(c *ui.Context) {
 
 func (a *app) broadcastSection(c *ui.Context, rows []segmentRow) {
 	t := c.Theme()
+	vis := settings.DiscoveryVisibilityAll
+	hideName := false
+	if a.cfg != nil {
+		vis = a.cfg.Values.DiscoveryVisibility
+		hideName = a.cfg.Values.HideBroadcastName
+	}
+	visIndex := 0
+	switch vis {
+	case settings.DiscoveryVisibilityPaired:
+		visIndex = 1
+	case settings.DiscoveryVisibilityOff:
+		visIndex = 2
+	}
+	settingRow(c, a.tr("发现可见性"), "", func() {
+		seg := capsuleSegmented(c, &visIndex, a.tr("发现可见性"), a.tr("所有人"), a.tr("仅已配对"), a.tr("关闭")).
+			Tooltip(a.tr("所有人：局域网互相发现；仅已配对：只在添加设备时广播；关闭：停止广播与搜索，仍可手填地址"))
+		if seg.Changed() {
+			next := settings.DiscoveryVisibilityAll
+			switch visIndex {
+			case 1:
+				next = settings.DiscoveryVisibilityPaired
+			case 2:
+				next = settings.DiscoveryVisibilityOff
+			}
+			a.setDiscoveryVisibility(next)
+			vis = next
+		}
+	})
+	if vis == settings.DiscoveryVisibilityAll {
+		checked := hideName
+		if ui.Checkbox(c.Key("hide-broadcast-name"), &checked, a.tr("隐藏广播设备名")).
+			Tooltip(a.tr("仅隐藏 mDNS 广播中的名称，设备 ID 与平台仍会广播")).Changed() {
+			a.setHideBroadcastName(checked)
+		}
+	} else if vis == settings.DiscoveryVisibilityOff {
+		return
+	}
 	sel := a.selection()
 	var physical, virtual []segmentRow
 	var keys []string
@@ -582,6 +622,16 @@ func (a *app) connectDevice(id, addr string) {
 	a.startConnection(a.endpointForAddress(addr), id, true)
 }
 
+func (a *app) pairedDiscovered(devices []discovery.Device) []discovery.Device {
+	filtered := make([]discovery.Device, 0, len(devices))
+	for _, dev := range devices {
+		if a.isPaired(dev.ID) {
+			filtered = append(filtered, dev)
+		}
+	}
+	return filtered
+}
+
 func (a *app) applyDiscovery(snapshot discovery.Snapshot) {
 	if a.standalone {
 		return
@@ -589,7 +639,17 @@ func (a *app) applyDiscovery(snapshot discovery.Snapshot) {
 	if snapshot.Scope != nil && !snapshot.Scope.Equal(a.currentDiscoveryScope()) {
 		return
 	}
-	a.discovered = snapshot.Devices
+	pol := a.currentDiscoveryPolicy()
+	if pol.Off {
+		a.discovered = nil
+		a.discoveryMessage = "已停止广播和搜索，仍可手填地址"
+		return
+	}
+	devices := snapshot.Devices
+	if pol.PairedOnly && !pol.Pairing {
+		devices = a.pairedDiscovered(devices)
+	}
+	a.discovered = devices
 	a.discoveryMessage = snapshot.Message
 	if a.dialTarget != nil {
 		a.refreshConnectionCandidates()
@@ -630,6 +690,10 @@ func (a *app) clearPairs() {
 	a.devices = nil
 	a.peer = ""
 	a.targetPeerID = ""
+	if a.currentDiscoveryPolicy().PairedOnly {
+		a.discovered = nil
+		a.wakeDiscovery()
+	}
 	a.status = "已解除全部配对并断开连接"
 }
 

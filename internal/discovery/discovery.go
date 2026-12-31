@@ -44,12 +44,40 @@ type Snapshot struct {
 	Scope *Scope
 }
 
+// Policy controls what RunWithPolicy broadcasts and browses on each pass.
+type Policy struct {
+	Scope      Scope
+	HideName   bool
+	PairedOnly bool // suppress mDNS advertisement unless Pairing is true
+	Off        bool // stop both mDNS advertisement and browsing
+	Pairing    bool // temporarily advertise in PairedOnly mode while adding a device
+}
+
+func (p Policy) shouldAdvertise() bool {
+	return !p.Off && (!p.PairedOnly || p.Pairing)
+}
+
+func discoveryTXT(local Device, hideName bool) []string {
+	name := ""
+	if !hideName {
+		name = shortName(local.Name)
+	}
+	return []string{"id=" + local.ID, "name=" + name, "platform=" + local.Platform}
+}
+
 // Run rebinds discovery when the selected physical interfaces change,
 // including Wi-Fi/IP changes after wake. scope is read on each pass; a nil
 // scope uses every physical segment. A signal on wake rebinds without waiting
 // out the browse or the idle interval. Each browse is bounded and closes its
 // multicast sockets.
 func Run(ctx context.Context, local Device, listen string, scope func() Scope, wake <-chan struct{}, publish func(Snapshot)) {
+	RunWithPolicy(ctx, local, listen, func() Policy {
+		return Policy{Scope: readScope(scope)}
+	}, wake, publish)
+}
+
+// RunWithPolicy is like Run but also honors visibility and broadcast-name settings.
+func RunWithPolicy(ctx context.Context, local Device, listen string, policy func() Policy, wake <-chan struct{}, publish func(Snapshot)) {
 	port, err := strconv.Atoi(local.Addr)
 	if err != nil || port < 1 || port > 65535 {
 		publish(Snapshot{Message: "自动发现未启动：监听端口无效，请使用手填地址", Err: fmt.Errorf("invalid discovery port %q", local.Addr)})
@@ -61,10 +89,30 @@ func Run(ctx context.Context, local Device, listen string, scope func() Scope, w
 			server.Shutdown()
 		}
 	}()
-	var signature string
+	var ifaceSig, advSig string
 	seen := make(map[string]seenDevice)
 	for ctx.Err() == nil {
-		selected := readScope(scope)
+		pol := readPolicy(policy)
+		selected := pol.Scope
+		if pol.Off {
+			if server != nil {
+				server.Shutdown()
+				server = nil
+			}
+			clear(seen)
+			if ifaceSig != "off" {
+				ifaceSig, advSig = "off", "off"
+				s := snapshot(seen, "已停止广播和搜索，仍可手填地址", time.Now())
+				s.Scope = &selected
+				publish(s)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+			}
+			continue
+		}
 		chosen := interfaces(listen, selected)
 		var scanErr error
 		publishSnapshot := func(message string) {
@@ -80,16 +128,21 @@ func Run(ctx context.Context, local Device, listen string, scope func() Scope, w
 				message = "局域网广播不可达。请检查系统的本地网络权限及 VPN；也可手填地址连接"
 			}
 		}
-		if chosen.signature != signature || server == nil {
+		if chosen.signature != ifaceSig {
+			clear(seen)
+			ifaceSig = chosen.signature
+		}
+		advertise := pol.shouldAdvertise()
+		desiredAdv := chosen.signature + fmt.Sprintf("|adv=%t|hide=%t", advertise, pol.HideName)
+		if desiredAdv != advSig || (advertise && server == nil && len(chosen.ifaces) != 0 && message == "") {
 			if server != nil {
 				server.Shutdown()
 				server = nil
 			}
-			clear(seen)
-			signature = chosen.signature
-			if len(chosen.ifaces) != 0 && message == "" {
+			advSig = desiredAdv
+			if advertise && len(chosen.ifaces) != 0 && message == "" {
 				server, err = zeroconf.RegisterProxy(local.ID, service, "local.", port, "snapover-"+local.ID, chosen.ips,
-					[]string{"id=" + local.ID, "name=" + shortName(local.Name), "platform=" + local.Platform}, chosen.ifaces)
+					discoveryTXT(local, pol.HideName), chosen.ifaces)
 				if err != nil {
 					scanErr = fmt.Errorf("register mDNS service: %w", err)
 					message = "本机设备广播未启动，请检查网络权限；仍可手填地址连接"
@@ -146,6 +199,19 @@ func Run(ctx context.Context, local Device, listen string, scope func() Scope, w
 			return
 		}
 	}
+}
+
+func readPolicy(policy func() Policy) Policy {
+	if policy == nil {
+		return Policy{Scope: Scope{All: true}}
+	}
+	p := policy()
+	if p.Scope.All {
+		p.Scope = Scope{All: true}
+	} else if p.Scope.Keys == nil {
+		p.Scope.Keys = map[string]bool{}
+	}
+	return p
 }
 
 func readScope(scope func() Scope) Scope {

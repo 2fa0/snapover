@@ -155,6 +155,7 @@ type app struct {
 	discovered        []discovery.Device
 	discoveryMessage  string
 	discoveryScope    atomic.Value
+	discoveryPolicy   atomic.Value
 	discoveryWake     chan struct{}
 	pairSearchStarted time.Time
 	firstCopySession  string
@@ -736,8 +737,12 @@ func (a *app) apply(n clipsync.Notice, added *history.Entry) {
 			a.reportStatusError(n.Message)
 		}
 		a.status = n.Message
-		firstPair := len(a.devices) == 0
+		prevDeviceCount := len(a.devices)
+		firstPair := prevDeviceCount == 0
 		a.devices = a.engine.Peers.List()
+		if len(a.devices) != prevDeviceCount && a.currentDiscoveryPolicy().PairedOnly {
+			a.wakeDiscovery()
+		}
 		if link, up := a.engine.Link(); up && n.PeerID == link.ID && n.Kind == clipsync.NoticeStatus {
 			if firstPair && a.isPaired(link.ID) && a.page == pageDevices && a.canTryCopy() {
 				a.firstCopySession = link.SessionID
@@ -1354,6 +1359,16 @@ func (a *app) forget(id string) {
 	}
 	a.confirmRemove = ""
 	a.devices = a.engine.Peers.List()
+	if a.currentDiscoveryPolicy().PairedOnly {
+		filtered := make([]discovery.Device, 0, len(a.discovered))
+		for _, dev := range a.discovered {
+			if dev.ID != id {
+				filtered = append(filtered, dev)
+			}
+		}
+		a.discovered = filtered
+		a.wakeDiscovery()
+	}
 	a.status = "已解除配对并断开连接"
 }
 

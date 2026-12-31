@@ -37,8 +37,9 @@ func (a *app) startNetwork() {
 }
 
 func (a *app) startDiscovery(ctx context.Context) {
+	a.storeDiscoveryPolicy()
 	var lastError string
-	go discovery.Run(ctx, discovery.Device{ID: a.deviceID, Name: a.name, Platform: a.engine.Platform, Addr: portOf(a.listen)}, a.listen, a.currentDiscoveryScope, a.discoveryWake, func(snapshot discovery.Snapshot) {
+	go discovery.RunWithPolicy(ctx, discovery.Device{ID: a.deviceID, Name: a.name, Platform: a.engine.Platform, Addr: portOf(a.listen)}, a.listen, a.currentDiscoveryPolicy, a.discoveryWake, func(snapshot discovery.Snapshot) {
 		errText := ""
 		if snapshot.Err != nil {
 			errText = snapshot.Err.Error()

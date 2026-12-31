@@ -3,9 +3,11 @@ package main
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/2fa0/snapover/internal/discovery"
 	"github.com/2fa0/snapover/internal/lan"
+	"github.com/2fa0/snapover/internal/settings"
 )
 
 type segmentRow struct {
@@ -123,6 +125,96 @@ func (a *app) currentDiscoveryScope() discovery.Scope {
 	return loaded.(discovery.Scope)
 }
 
+func (a *app) currentDiscoveryPolicy() discovery.Policy {
+	var pol discovery.Policy
+	if loaded := a.discoveryPolicy.Load(); loaded != nil {
+		pol = loaded.(discovery.Policy)
+	} else {
+		pol = discovery.Policy{Scope: a.currentDiscoveryScope()}
+	}
+	if a.engine != nil {
+		pol.Pairing = time.Now().Before(a.engine.PairingUntil())
+	} else {
+		pol.Pairing = false
+	}
+	return pol
+}
+
+func (a *app) storeDiscoveryPolicy() {
+	vis := settings.DiscoveryVisibilityAll
+	hide := false
+	if a.cfg != nil {
+		vis = a.cfg.Values.DiscoveryVisibility
+		hide = a.cfg.Values.HideBroadcastName
+	}
+	pairing := a.engine != nil && time.Now().Before(a.engine.PairingUntil())
+	a.discoveryPolicy.Store(discovery.Policy{
+		Scope:      a.currentDiscoveryScope(),
+		HideName:   hide,
+		PairedOnly: vis == settings.DiscoveryVisibilityPaired,
+		Off:        vis == settings.DiscoveryVisibilityOff,
+		Pairing:    pairing,
+	})
+}
+
+func (a *app) wakeDiscovery() {
+	a.storeDiscoveryPolicy()
+	pol := a.currentDiscoveryPolicy()
+	if pol.Off {
+		a.discovered = nil
+		a.discoveryMessage = "已停止广播和搜索，仍可手填地址"
+	} else if pol.PairedOnly && !pol.Pairing {
+		a.discovered = a.pairedDiscovered(a.discovered)
+	}
+	if a.discoveryWake != nil {
+		select {
+		case a.discoveryWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (a *app) setDiscoveryVisibility(vis string) {
+	if a.cfg == nil {
+		return
+	}
+	previous := a.cfg.Values.DiscoveryVisibility
+	a.cfg.Values.DiscoveryVisibility = vis
+	if err := a.cfg.Save(); err != nil {
+		a.cfg.Values.DiscoveryVisibility = previous
+		a.reportStatusError("保存设置失败")
+		return
+	}
+	a.wakeDiscovery()
+	switch vis {
+	case settings.DiscoveryVisibilityPaired:
+		a.status = "已切换为仅已配对设备可见（停止对外广播）"
+	case settings.DiscoveryVisibilityOff:
+		a.status = "已停止广播和搜索，仍可手填地址"
+	default:
+		a.status = "已切换为对所有局域网设备可见"
+	}
+}
+
+func (a *app) setHideBroadcastName(hide bool) {
+	if a.cfg == nil {
+		return
+	}
+	previous := a.cfg.Values.HideBroadcastName
+	a.cfg.Values.HideBroadcastName = hide
+	if err := a.cfg.Save(); err != nil {
+		a.cfg.Values.HideBroadcastName = previous
+		a.reportStatusError("保存设置失败")
+		return
+	}
+	a.wakeDiscovery()
+	if hide {
+		a.status = "已隐藏广播设备名"
+	} else {
+		a.status = "已显示广播设备名"
+	}
+}
+
 func (a *app) setDiscovery(sel discovery.Selection) {
 	if a.cfg == nil {
 		return
@@ -137,12 +229,7 @@ func (a *app) setDiscovery(sel discovery.Selection) {
 		return
 	}
 	a.discoveryScope.Store(sel.Scope())
-	if a.discoveryWake != nil {
-		select {
-		case a.discoveryWake <- struct{}{}:
-		default:
-		}
-	}
+	a.wakeDiscovery()
 	switch {
 	case sel.All():
 		a.status = "已在全部物理网段广播"

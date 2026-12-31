@@ -70,6 +70,12 @@ const (
 	MaxPickerHeight     = 1000
 )
 
+const (
+	DiscoveryVisibilityAll    = ""
+	DiscoveryVisibilityPaired = "paired"
+	DiscoveryVisibilityOff    = "off"
+)
+
 // Values is the small set of options the settings page can change.
 // MenuBarIcon keeps its original key and icon IDs for both platforms.
 type Values struct {
@@ -119,9 +125,11 @@ type Values struct {
 	// segments that appear later. "selected" limits discovery to DiscoveryNets.
 	// DiscoverySeen records segments present at the last explicit edit, so a
 	// newly attached segment stays unchecked and can be called out.
-	DiscoveryMode string   `json:"discovery_mode,omitempty"`
-	DiscoveryNets []string `json:"discovery_nets,omitempty"`
-	DiscoverySeen []string `json:"discovery_seen,omitempty"`
+	DiscoveryMode       string   `json:"discovery_mode,omitempty"`
+	DiscoveryNets       []string `json:"discovery_nets,omitempty"`
+	DiscoverySeen       []string `json:"discovery_seen,omitempty"`
+	DiscoveryVisibility string   `json:"discovery_visibility,omitempty"`
+	HideBroadcastName   bool     `json:"hide_broadcast_name,omitempty"`
 }
 
 // File is settings.json in the data directory.
@@ -160,6 +168,7 @@ func Load(dataDir string) (*File, error) {
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
 	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
+	f.Values.DiscoveryVisibility = normalizeDiscoveryVisibility(f.Values.DiscoveryVisibility)
 	if f.Values.HistoryMaxMB <= 0 {
 		f.Values.HistoryMaxMB = DefaultHistoryMB
 	}
@@ -188,6 +197,7 @@ func (f *File) Save() error {
 	f.Values.PickerWidth, f.Values.PickerHeight = clampPickerSize(f.Values.PickerWidth, f.Values.PickerHeight)
 	f.Values.ExcludedApps = f.Values.ExcludedApps.Clean()
 	f.Values.LocalSendPort = clampLocalSendPort(f.Values.LocalSendPort)
+	f.Values.DiscoveryVisibility = normalizeDiscoveryVisibility(f.Values.DiscoveryVisibility)
 	buf, err := json.MarshalIndent(f.Values, "", "  ")
 	if err != nil {
 		return err
@@ -293,4 +303,13 @@ func clampLocalSendPort(port int) int {
 		return DefaultLocalSendPort
 	}
 	return port
+}
+
+func normalizeDiscoveryVisibility(v string) string {
+	switch v {
+	case DiscoveryVisibilityPaired, DiscoveryVisibilityOff:
+		return v
+	default:
+		return DiscoveryVisibilityAll
+	}
 }
