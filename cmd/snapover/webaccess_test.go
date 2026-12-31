@@ -16,6 +16,7 @@ import (
 	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/history"
 	"github.com/2fa0/snapover/internal/lan"
+	clipsync "github.com/2fa0/snapover/internal/sync"
 	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
@@ -113,6 +114,27 @@ func TestWebAccessSegmentOptionsDeduplicatesSameSegment(t *testing.T) {
 	}
 	if options[1].key != "hotspot0/192.168.137.0/24" || options[1].label != "192.168.137.1 · hotspot0" {
 		t.Fatalf("second option = %+v", options[1])
+	}
+}
+
+func TestDevicesPageShowsWebAccessTopologyRowWhenRunning(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.webAccess = webclip.New(webclip.Options{})
+	if err := a.webAccess.Start(context.Background()); err != nil {
+		t.Skipf("listener unavailable: %v", err)
+	}
+	t.Cleanup(a.webAccess.Stop)
+	a.webEnabled = true
+	a.page = pageDevices
+	tt := ui.NewTester(func(c *ui.Context) { a.devicesPage(c, clipsync.PendingPair{}, false) }, 960, 1000)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !tt.HasText("手机访问") || !tt.HasText("二维码") {
+		t.Fatal("devices page should show web access row and QR button when running")
+	}
+	a.privacyMode = true
+	tt.Frame()
+	if tt.HasText("手机访问") {
+		t.Fatal("privacy mode should hide web access row on devices page")
 	}
 }
 
@@ -474,6 +496,28 @@ func TestFilesViewShowsConnectedWebPhone(t *testing.T) {
 	}
 	if phones := a.webAccess.Phones(); len(phones) != 1 || a.webTargetID != phones[0].ID {
 		t.Fatalf("single web phone was not auto-selected: phones=%+v target=%q", phones, a.webTargetID)
+	}
+
+	a.page = pageDevices
+	a.selectLocalSendTarget("other")
+	a.filePaths = nil
+	a.lsHistoryEntry = &history.Entry{Size: 100}
+	a.fileSize = 100
+	view := ui.NewTester(func(c *ui.Context) { a.devicesPage(c, clipsync.PendingPair{}, false) }, 960, 1000)
+	if !view.HasText("#1") {
+		t.Fatal("phone number must be visible independently of the IP address")
+	}
+	a.fileBusy = true
+	view.Frame()
+	_ = view.Click("127.0.0.1 · #1")
+	if a.page != pageDevices || a.lsHistoryEntry == nil || a.lsTargetFP != "other" {
+		t.Fatal("phone node changed target during a transfer")
+	}
+	a.fileBusy = false
+	view.Frame()
+	clickInterface(t, view, "127.0.0.1 · #1")
+	if a.page != pageFiles || a.lsHistoryEntry != nil || a.fileSize != 0 || a.webTargetID != a.webAccess.Phones()[0].ID {
+		t.Fatal("phone node must exit LocalSend history mode and select the clicked phone")
 	}
 }
 

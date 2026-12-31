@@ -203,10 +203,20 @@ func (a *app) trayMenu() *mygo.Menu {
 	// 菜单只放高频动作，不放版本号、连接状态和低频设置项：状态在托盘提示里，页面切换和低频配置在主窗口里。
 	items := []*mygo.MenuItem{
 		{Label: a.tr("快速历史"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openPicker(false, "tray_menu") }},
-		{Label: a.tr("设置"), Click: func(*mygo.MenuItem, *mygo.Window) { a.reveal(pageSettings) }},
+	}
+	if a.webAccessActive() {
+		items = append(items, &mygo.MenuItem{
+			ID:       "web-access-qr",
+			Label:    a.trf("手机访问二维码", "Phone Access QR"),
+			Disabled: a.webAccess.Address() == "",
+			Click:    func(*mygo.MenuItem, *mygo.Window) { a.openWebAccessQR() },
+		})
+	}
+	items = append(items,
+		&mygo.MenuItem{Label: a.tr("设置"), Click: func(*mygo.MenuItem, *mygo.Window) { a.reveal(pageSettings) }},
 		mygo.Separator(),
-		{ID: "privacy-mode", Label: a.tr("隐私模式"), Type: mygo.MenuItemCheckbox, Checked: a.privacyMode, Click: func(item *mygo.MenuItem, _ *mygo.Window) { a.privacyMode = item.Checked; a.savePrivacy() }},
-		{
+		&mygo.MenuItem{ID: "privacy-mode", Label: a.tr("隐私模式"), Type: mygo.MenuItemCheckbox, Checked: a.privacyMode, Click: func(item *mygo.MenuItem, _ *mygo.Window) { a.privacyMode = item.Checked; a.savePrivacy() }},
+		&mygo.MenuItem{
 			ID:      "ignore-next-copy",
 			Label:   a.tr("忽略下一次复制"),
 			Type:    mygo.MenuItemCheckbox,
@@ -215,7 +225,7 @@ func (a *app) trayMenu() *mygo.Menu {
 				a.setIgnoreNextCopy(item.Checked)
 			},
 		},
-	}
+	)
 	// 单机模式没有可暂停的同步；开关在设置里，菜单不重复一份。
 	if !a.standalone {
 		items = append(items, &mygo.MenuItem{

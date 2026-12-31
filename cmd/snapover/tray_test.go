@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 	"github.com/2fa0/snapover/internal/clip"
 	"github.com/2fa0/snapover/internal/resources"
 	"github.com/2fa0/snapover/internal/settings"
+	"github.com/2fa0/snapover/internal/webclip"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -71,6 +73,23 @@ func TestTrayMenuKeepsOnlyActions(t *testing.T) {
 	want := []string{"快速历史", "设置", "隐私模式", "忽略下一次复制", "暂停同步", "退出"}
 	if strings.Join(labels, "|") != strings.Join(want, "|") {
 		t.Fatalf("tray menu = %v, want %v", labels, want)
+	}
+}
+
+func TestTrayMenuShowsWebAccessQRWhenRunning(t *testing.T) {
+	a := interfaceTestApp(t)
+	a.webAccess = webclip.New(webclip.Options{})
+	if err := a.webAccess.Start(context.Background()); err != nil {
+		t.Skipf("listener unavailable: %v", err)
+	}
+	t.Cleanup(a.webAccess.Stop)
+	a.webEnabled = true
+	if item := a.trayMenu().ItemByID("web-access-qr"); item == nil || item.Label != "手机访问二维码" {
+		t.Fatalf("expected phone access QR item in tray menu, got %+v", item)
+	}
+	a.privacyMode = true
+	if item := a.trayMenu().ItemByID("web-access-qr"); item != nil {
+		t.Fatalf("privacy mode should hide phone access QR item, got %+v", item)
 	}
 }
 

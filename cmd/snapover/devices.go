@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/2fa0/snapover/internal/clip"
@@ -62,8 +63,9 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 	}
 	a.networkSetupHint(c)
 
-	if len(a.devices) > 0 || a.lsEnabled {
-		a.deviceTopologyCard(c)
+	addrs := lan.IPv4()
+	if len(a.devices) > 0 || a.lsEnabled || a.webAccessActive() {
+		a.deviceTopologyCard(c, addrs)
 	}
 
 	if len(a.devices) > 0 {
@@ -195,7 +197,6 @@ func (a *app) devicesPage(c *ui.Context, pending clipsync.PendingPair, waiting b
 			}
 		})
 	}
-	addrs := lan.IPv4()
 	settingCardDisclosure(c, a.tr("通过地址连接"), &a.showAddress, func() {
 		ui.Column(c).Gap(12).AlignSelf(ui.Stretch).Children(func() {
 			if (len(a.devices) == 0 || adding) && a.addressRoute == 0 {
@@ -260,7 +261,7 @@ func localPlatformKey() string {
 
 // deviceTopologyCard summarizes the single active peer link at a glance: local
 // computer on the left, live route pill in the middle, peer on the right.
-func (a *app) deviceTopologyCard(c *ui.Context) {
+func (a *app) deviceTopologyCard(c *ui.Context, addrs []lan.Addr) {
 	t := c.Theme()
 	link, up := a.engine.Link()
 	connecting := !up && a.dialCancel != nil
@@ -339,6 +340,94 @@ func (a *app) deviceTopologyCard(c *ui.Context) {
 			}
 			a.localSendTopologyRow(c)
 		}
+		if a.webAccessActive() {
+			if len(a.devices) > 0 || a.lsEnabled {
+				cardDivider(c)
+			}
+			a.webAccessTopologyRow(c, addrs)
+		}
+	})
+}
+
+func (a *app) webAccessTopologyRow(c *ui.Context, addrs []lan.Addr) {
+	t := c.Theme()
+	phones := a.webAccess.Phones()
+	hasPhones := len(phones) > 0
+	address := a.webAccess.AddressFor(addrs)
+	noAddress := address == ""
+	dotColor := t.TextMuted
+	lineColor := t.Border
+	if hasPhones {
+		dotColor = t.Accent
+		lineColor = t.Accent.Alpha(0.45)
+	}
+	ui.Row(c.Key("topo-webaccess")).AlignSelf(ui.Stretch).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(124).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Padding(4, 10).Gap(6).Radius(999).
+				Background(t.Background).Border(1, lineColor).AlignItems(ui.Center).Children(func() {
+				sidebarStatusDot(c, dotColor, false)
+				ui.Text(c, a.tr("手机访问")).FontSize(11).FontWeight(500).TextColor(dotColor).SingleLine()
+			})
+		})
+		ui.Box(c).Width(24).Height(1.5).Background(lineColor).Shrink(0)
+		if !hasPhones {
+			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				if noAddress {
+					ui.Text(c, a.tr("没有可用的局域网 IPv4 地址")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				} else {
+					ui.Text(c, address).Selectable().FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
+				}
+				if capsulePillButton(c, a.tr("二维码"), false, noAddress).Label(a.tr("显示手机扫码的二维码")).Clicked() {
+					a.openWebAccessQR()
+				}
+			})
+			return
+		}
+		ui.Row(c).Grow(1).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).Gap(12).Wrap().AlignItems(ui.Start).Children(func() {
+				for _, phone := range phones {
+					p := phone
+					tip := p.Address
+					if p.Pending != "" {
+						if p.PendingCount > 1 {
+							tip += " · " + a.trf("%s 等 %d 个文件", "%s (%d files)", p.Pending, p.PendingCount)
+						} else {
+							tip += " · " + p.Pending
+						}
+					}
+					node := ui.ButtonBase(c.Key("topo-web-"+p.ID)).Width(104).
+						Padding(8, 6).Radius(12).Cursor(ui.CursorPointer).Transition(navMotion).
+						Shrink(0).Label(p.Address).Tooltip(tip).Disabled(a.fileBusy || a.fileChoosing)
+					if node.Hovered() {
+						node.Background(t.SurfaceHover)
+					}
+					node.Children(func() {
+						ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Column(c).Size(46, 46).Radius(23).
+								AlignItems(ui.Center).Justify(ui.Center).
+								Background(t.Accent.Alpha(0.08)).Border(1.5, t.Accent.Alpha(0.55)).
+								Children(func() {
+									ui.Icon(c, tabPhoneIcon).FontSize(22).TextColor(t.Accent)
+								})
+							ip, number, _ := strings.Cut(p.Address, " · ")
+							ui.Text(c, number).FontSize(12).FontWeight(500).TextColor(t.Text)
+							ui.Text(c, ip).FontSize(11).TextColor(t.TextMuted).
+								FontFeatures("tnum").TextAlign(ui.Center).SingleLine().MaxWidth(92)
+						})
+					})
+					if node.Clicked() {
+						if a.lsHistoryEntry != nil {
+							a.clearFileSelection()
+						}
+						a.selectWebTarget(p.ID)
+						a.setPage(pageFiles)
+					}
+				}
+			})
+			if capsulePillButton(c, a.tr("二维码"), false, noAddress).Label(a.tr("显示手机扫码的二维码")).Clicked() {
+				a.openWebAccessQR()
+			}
+		})
 	})
 }
 

@@ -550,6 +550,10 @@ Turn on **Settings → Phone & Sharing → Phone Access → Web Access**, press
 clipboard history: text can be copied, images saved, files downloaded. Nothing
 needs to be installed on the phone.
 
+While Web Access is running, you can also open the QR code from Devices or the
+tray menu. Click a phone in Devices to select it for file transfer. Check the
+number on the phone before sending.
+
 If several physical subnets are available, use **Switch** beside the address to
 choose an adapter and subnet for QR codes, including temporary pickups. In
 **Auto** mode or when the saved subnet is offline, Snapover prefers the selected
